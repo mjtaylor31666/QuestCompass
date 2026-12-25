@@ -4,5 +4,5 @@
   "Punchline": "Available quests, biggest unlocks first.",
   "Description": "Lists available quests, ranks unlocks, shows reward tooltips, and keeps a per-character queue with optional automatic advancement through WigglyQuest.",
   "RepoUrl": "https://github.com/mjtaylor31666/QuestCompass",
-  "Changelog": "WigglyQuest-only integration with a persistent strict script support filter. Hide missing, incomplete, disabled, manual or unverified paths; Queue All and queue advancement respect the filter without deleting previously saved quests."
+  "Changelog": "Smart Queue uses WigglyQuest live checks, skips blocked or failed quests, and offers Skip current quest, a persistent per-character Skipped quests view, Retry and Retry all. Strict support is optional; unverified paths no longer block Smart Queue."
 }

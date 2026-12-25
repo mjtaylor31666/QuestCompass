@@ -54,12 +54,12 @@ internal sealed class AutoQueueAdvance
         }
         if (ActiveRequest.HasValue)
         {
-            if (retryRequired) return AutoQueueDecision.RetryRequired;
             if (running || !gameReady)
             {
                 idleSince = null;
                 return AutoQueueDecision.WaitingForQuest;
             }
+            if (retryRequired) return AutoQueueDecision.RetryRequired;
             idleSince ??= now;
             if (now - idleSince.Value < IdleGrace) return AutoQueueDecision.WaitingForQuest;
             retryRequired = true;

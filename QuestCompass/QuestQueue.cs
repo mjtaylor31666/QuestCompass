@@ -58,12 +58,15 @@ public sealed class QuestQueue
         return true;
     }
 
-    public bool Move(uint id, int direction)
+    public bool Move(uint id, int direction, Func<uint, bool>? included = null)
     {
         if (direction != -1 && direction != 1) return false;
         int current = items.IndexOf(id);
+        if (current < 0 || (included != null && !included(id))) return false;
         int target = current + direction;
-        if (current < 0 || target < 0 || target >= items.Count) return false;
+        while (target >= 0 && target < items.Count && included != null && !included(items[target]))
+            target += direction;
+        if (target < 0 || target >= items.Count) return false;
         (items[current], items[target]) = (items[target], items[current]);
         return true;
     }

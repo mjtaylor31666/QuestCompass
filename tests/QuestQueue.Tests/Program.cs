@@ -239,3 +239,65 @@ Check(AutoQueueAdvance.FirstUnfinished(scriptQueue.Items, _ => false,
     id => QuestPathPolicy.PassesFilter(false, scriptStatus[id])) == 1, "Filter off restores saved order");
 Order(scriptQueue, 1, 2, 3);
 Console.WriteLine("WigglyQuest strict support and queue preservation checks passed.");
+
+
+// Smart mode uses live compatibility evidence for unverified paths. A failed
+// IPC request is never equivalent to a definitive unsupported/locked response.
+int checks = 0;
+Check(SmartQueuePolicy.Check(true, PathSupport.Unknown, true, () => { checks++; return true; })
+    == CandidateReadiness.Ready, "Unverified path may start when WigglyQuest allows it");
+Check(checks == 1, "Use exactly one live check");
+Check(SmartQueuePolicy.Check(true, PathSupport.Unsupported, true, () => throw new Exception("Do not call IPC"))
+    == CandidateReadiness.UnsupportedPath, "Known unsupported path is blocked");
+Check(SmartQueuePolicy.Check(false, PathSupport.Unsupported, true, () => true)
+    == CandidateReadiness.Ready, "Smart mode off permits normal live start");
+Check(SmartQueuePolicy.Check(true, PathSupport.Unknown, false, () => throw new Exception("Not available"))
+    == CandidateReadiness.NotAvailable, "Unavailable quest skips with a reason");
+Check(SmartQueuePolicy.Check(true, PathSupport.Unknown, null, () => throw new Exception("Scan failed"))
+    == CandidateReadiness.CheckUnavailable, "Failed scan does not mark quests unsupported");
+Check(SmartQueuePolicy.Check(true, PathSupport.Unknown, true, () => false)
+    == CandidateReadiness.WigglyRejected, "Definitive WigglyQuest lock or missing registry entry");
+Check(SmartQueuePolicy.Check(true, PathSupport.Unknown, true, () => null)
+    == CandidateReadiness.CheckUnavailable, "IPC unavailable is not a rejection");
+foreach (var reason in new[] {CandidateReadiness.UnsupportedPath, CandidateReadiness.NotAvailable, CandidateReadiness.WigglyRejected})
+{
+    Check(SmartQueuePolicy.ShouldSkip(true, reason), "Smart mode skips definitive per-quest blocks");
+    Check(!SmartQueuePolicy.ShouldSkip(false, reason), "Smart mode off waits");
+}
+Check(!SmartQueuePolicy.ShouldSkip(true, CandidateReadiness.CheckUnavailable), "Do not skip on IPC/scan failure");
+
+var smartQueue = new QuestQueue(new List<uint> { 100, 200, 300, 400 });
+var storedSkips = new Dictionary<uint, string>();
+var skipList = new QuestSkipList(storedSkips);
+uint? NextSmart() => AutoQueueAdvance.FirstUnfinished(smartQueue.Items, _ => false, id => !skipList.Contains(id));
+Check(NextSmart() == 100, "Start at the first saved priority");
+Check(skipList.Mark(100, "Locked or not registered") && !skipList.Mark(100, "Other"),
+    "Mark once, preserve the skip reason");
+Check(skipList.Reason(100) == "Locked or not registered", "Skipped quest stores its reason");
+Check(NextSmart() == 200, "Blocked first quest no longer stalls queue");
+Check(skipList.Mark(300, "Skipped manually"), "Manual skip");
+Check(new QuestSkipList(storedSkips).Count == 2, "Skip markers survive reloading saved config");
+Order(smartQueue, 100, 200, 300, 400);
+Check(smartQueue.Move(400, -1, id => !skipList.Contains(id)), "Move active rows over hidden skipped entries");
+Order(smartQueue, 100, 400, 300, 200);
+Check(skipList.Retry(100) && NextSmart() == 100, "Retry restores position instead of appending");
+Check(smartQueue.RemoveWhere(id => id == 300) && skipList.Prune(id => !smartQueue.Contains(id)),
+    "Completed skipped quest removed from both lists");
+Check(!skipList.Contains(300), "Completion clears skip marker");
+Check(skipList.Mark(400, "Failed start") && skipList.RetryAll() && skipList.Count == 0, "Retry all");
+Order(smartQueue, 100, 400, 200);
+
+var smartAdvance = new AutoQueueAdvance();
+smartAdvance.RecordStart(100, false, now);
+Check(smartAdvance.Evaluate(now, 100, true, true, true, false, true, false) == AutoQueueDecision.WaitingForQuest,
+    "Do not skip an uncertain/failed request while engine is busy");
+Check(smartAdvance.Evaluate(now, 100, true, false, false, false, true, false) == AutoQueueDecision.WaitingForQuest,
+    "Do not skip while game is busy");
+Check(smartAdvance.Evaluate(now, 100, true, false, true, false, true, false) == AutoQueueDecision.RetryRequired,
+    "Idle failed start can be skipped");
+skipList.Mark(100, "Failed start");
+Check(smartAdvance.Evaluate(now, NextSmart(), true, true, true, true, false, false) == AutoQueueDecision.Busy,
+    "Skipping an active quest cannot start another until WigglyQuest is idle");
+Check(smartAdvance.Evaluate(now, NextSmart(), true, false, true, true, false, false) == AutoQueueDecision.Start,
+    "Once idle, immediately advance to the next saved eligible quest");
+Console.WriteLine("Smart Queue live compatibility, skips, retry, and safe handoff checks passed.");

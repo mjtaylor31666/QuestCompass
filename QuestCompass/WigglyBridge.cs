@@ -99,6 +99,33 @@ public sealed class WigglyBridge
     }
 
     public bool IsComplete(ushort id) => QuestManager.IsQuestComplete(id);
-    public bool CanStart(ushort id) => Call("IsQuestLocked", id) == false;
-    public bool Start(ushort id) => Call("StartSingleQuest", id) == true;
+    // null means communication failed, not that a quest is unsupported.
+    public bool? CheckStart(ushort id) => Call("IsQuestLocked", id) switch
+    {
+        false => true,
+        true => false,
+        null => null,
+    };
+    public bool CanStart(ushort id) => CheckStart(id) == true;
+    public bool? RequestStart(ushort id) => Call("StartSingleQuest", id);
+
+    // WigglyQuest documents /qst stop. Only dispatch it on a user skip of
+    // a quest we started, with the provider reporting the same active ID,
+    // and no separate plugin that could own the historical command.
+    public bool TryStopMatchingQuest(ushort id)
+    {
+        if (!TryGetRunning(out var running) || !running ||
+            !TryGetCurrentQuestId(out var current) ||
+            !ushort.TryParse(current, NumberStyles.None, CultureInfo.InvariantCulture, out var currentId) ||
+            currentId != id) return false;
+        if (Plugin.Pi.InstalledPlugins.Any(p => p.IsLoaded && !IsWiggly(p) &&
+            (string.Equals(p.InternalName, LegacyPrefix, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(p.Name, LegacyPrefix, StringComparison.OrdinalIgnoreCase)))) return false;
+        try { return Plugin.Commands.ProcessCommand("/qst stop"); }
+        catch (Exception e)
+        {
+            Plugin.Log.Debug(e, "WigglyQuest stop command failed");
+            return false;
+        }
+    }
 }

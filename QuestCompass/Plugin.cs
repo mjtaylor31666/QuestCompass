@@ -33,6 +33,11 @@ public sealed class Plugin : IDalamudPlugin
             Log.Error(e, "Quest queue configuration could not be loaded");
             configuration = new();
         }
+        if (configuration.Upgrade())
+        {
+            try { Pi.SavePluginConfig(configuration); }
+            catch (Exception e) { Log.Error(e, "Could not save upgraded Smart Queue settings"); }
+        }
         main = new MainWindow(new QuestScanner(bridge), bridge, configuration);
         windows.AddWindow(main);
         Commands.AddHandler("/qcompass", new CommandInfo((_, _) => main.Toggle())

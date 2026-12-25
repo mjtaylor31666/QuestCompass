@@ -18,7 +18,7 @@ internal sealed class WigglyPathIndex
     private int loaderIdentity;
     public string Status { get; private set; } = "WigglyQuest paths not verified yet.";
     public PathSupport Get(uint rowId) => paths.TryGetValue(rowId, out var support)
-        ? support : available ? PathSupport.Unsupported : PathSupport.Unknown;
+        ? support : PathSupport.Unknown;
 
     // No retained assembly/type references: allow Dalamud to unload WigglyQuest.
     // Probe ownership on refresh, not once per quest or once per rendered frame.
@@ -26,7 +26,7 @@ internal sealed class WigglyPathIndex
     {
         if (!connected)
         {
-            Clear("Waiting for WigglyQuest. Unverified quests are hidden.");
+            Clear("Waiting for WigglyQuest path data.");
             nextRefresh = DateTime.MinValue;
             return;
         }
@@ -42,12 +42,12 @@ internal sealed class WigglyPathIndex
                 .ToArray();
             if (loaders.Length != 1)
             {
-                Clear("WigglyQuest path data could not be verified; unverified quests are hidden.");
+                Clear("WigglyQuest path data could not be verified.");
                 return;
             }
             int identity = RuntimeHelpers.GetHashCode(loaders[0]!.Assembly);
             if (!force && available && identity == loaderIdentity) return;
-            Clear("WigglyQuest path data could not be verified; unverified quests are hidden.");
+            Clear("WigglyQuest path data could not be verified.");
             loaderIdentity = identity;
             var method = loaders[0]!.GetMethod("GetQuests", BindingFlags.Public | BindingFlags.Static,
                 null, Type.EmptyTypes, null);
@@ -74,7 +74,7 @@ internal sealed class WigglyPathIndex
         }
         catch (Exception e)
         {
-            Clear("WigglyQuest path data could not be verified; unverified quests are hidden.");
+            Clear("WigglyQuest path data could not be verified.");
             Plugin.Log.Debug(e, "Could not inspect WigglyQuest path catalog");
         }
     }
