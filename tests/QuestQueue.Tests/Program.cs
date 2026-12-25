@@ -88,3 +88,31 @@ auto.RecordStart(20, false, now);
 auto.Reset();
 Check(Decide(id: 20) == AutoQueueDecision.Start, "Toggling resets explicit retry state");
 Console.WriteLine("Automatic quest queue checks passed.");
+
+ // Simulate many sequential handoffs, with a separately completed future quest.
+var realSaved = new List<uint> { 300, 100, 400, 200 };
+var continuous = new QuestQueue(realSaved);
+var finished = new HashSet<uint> { 400 };
+var scheduler = new AutoQueueAdvance();
+Check(continuous.RemoveWhere(finished.Contains), "Remove already completed quests before scheduling");
+Order(continuous, 300, 100, 200);
+foreach (uint expected in new uint[] { 300, 100, 200 })
+{
+    var candidate = AutoQueueAdvance.FirstUnfinished(continuous.Items, finished.Contains);
+    Check(candidate == expected, "Preserve queue order after pruning");
+    Check(scheduler.Evaluate(now, candidate, true, false, true, true, false, false)
+        == AutoQueueDecision.Start, "Request next ID");
+    scheduler.RecordStart(expected, true, now);
+    Check(scheduler.Evaluate(now.AddSeconds(1), candidate, true, true, true, false, true, false)
+        == AutoQueueDecision.WaitingForQuest, "Wait for WigglyQuest; never start a duplicate");
+    finished.Add(expected);
+    Check(continuous.RemoveWhere(finished.Contains), "Automatically prune newly completed quest");
+    var after = AutoQueueAdvance.FirstUnfinished(continuous.Items, finished.Contains);
+    var wait = scheduler.Evaluate(now.AddSeconds(2), after, true, true, true, true, false, true);
+    Check(wait == (after.HasValue ? AutoQueueDecision.Busy : AutoQueueDecision.Empty),
+        "Do not interrupt the engine during completion cleanup");
+}
+Check(realSaved.Count == 0 && continuous.Count == 0, "Persist completed-quest cleanup");
+Check(scheduler.Evaluate(now, null, true, false, true, true, false, true)
+    == AutoQueueDecision.Empty, "Stop issuing starts when the queue is exhausted");
+Console.WriteLine("Continuous handoff and completed-quest cleanup checks passed.");

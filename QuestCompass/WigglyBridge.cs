@@ -45,6 +45,19 @@ public sealed class WigglyBridge
         }
     }
 
+    // Optional status IPC: absence does not prevent scheduling.
+    public bool TryGetCurrentQuestId(out string? id)
+    {
+        id = null;
+        if (prefix == null) return false;
+        try
+        {
+            id = Plugin.Pi.GetIpcSubscriber<string?>($"{prefix}.GetCurrentQuestId").InvokeFunc();
+            return true;
+        }
+        catch { return false; }
+    }
+
     private bool? Call(string gate, ushort id)
     {
         if (prefix == null) return null;
