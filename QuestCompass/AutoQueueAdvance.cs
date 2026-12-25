@@ -17,10 +17,11 @@ internal sealed class AutoQueueAdvance
     private bool retryRequired;
     public uint? ActiveRequest { get; private set; }
 
-    public static uint? FirstUnfinished(IEnumerable<uint> ids, Func<uint, bool> completed)
+    public static uint? FirstUnfinished(IEnumerable<uint> ids, Func<uint, bool> completed,
+        Func<uint, bool>? included = null)
     {
         foreach (var id in ids)
-            if (!completed(id)) return id;
+            if ((included == null || included(id)) && !completed(id)) return id;
         return null;
     }
 

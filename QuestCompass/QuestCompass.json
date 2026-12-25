@@ -4,5 +4,5 @@
   "Punchline": "Available quests, biggest unlocks first.",
   "Description": "Lists available quests, ranks unlocks, shows reward tooltips, and keeps a per-character queue with optional automatic advancement through WigglyQuest.",
   "RepoUrl": "https://github.com/mjtaylor31666/QuestCompass",
-  "Changelog": "Added hoverable quest rewards and unlocks in both lists, automatic removal of completed quests even with auto-start disabled, and next-quest WigglyQuest handoff/status improvements."
+  "Changelog": "Added a saved Include aether current quests toggle. Disable it to hide aether-current reward quests, exclude them from Queue All, and skip queued aether current quests during manual and automatic advancement without deleting them."
 }

@@ -116,3 +116,26 @@ Check(realSaved.Count == 0 && continuous.Count == 0, "Persist completed-quest cl
 Check(scheduler.Evaluate(now, null, true, false, true, true, false, true)
     == AutoQueueDecision.Empty, "Stop issuing starts when the queue is exhausted");
 Console.WriteLine("Continuous handoff and completed-quest cleanup checks passed.");
+
+var filterQueue = new QuestQueue(new List<uint> { 501, 10, 502, 20 });
+var aetherIds = new HashSet<uint> { 501, 502 };
+var includeAether = false;
+bool Included(uint id) => includeAether || !aetherIds.Contains(id);
+Check(AutoQueueAdvance.FirstUnfinished(filterQueue.Items, _ => false, Included) == 10,
+    "Disabled aether-current quest at the head cannot stall the next enabled quest");
+Check(AutoQueueAdvance.FirstUnfinished(filterQueue.Items, id => id == 10, Included) == 20,
+    "Skip disabled aether-current quests between enabled quests");
+Check(AutoQueueAdvance.FirstUnfinished(filterQueue.Items, id => id is 10 or 20, Included) == null,
+    "No automatic start if only disabled aether-current quests remain");
+Order(filterQueue, 501, 10, 502, 20);
+includeAether = true;
+Check(AutoQueueAdvance.FirstUnfinished(filterQueue.Items, _ => false, Included) == 501,
+    "Re-enabling restores original queue order");
+var filterAdvance = new AutoQueueAdvance();
+filterAdvance.RecordStart(501, true, now);
+includeAether = false;
+Check(filterAdvance.Evaluate(now, 10, true, true, true, true, Included(501), false)
+    == AutoQueueDecision.Busy, "Disabling an already-running aether quest must not interrupt WigglyQuest");
+Check(filterAdvance.Evaluate(now, 10, true, false, true, true, Included(501), false)
+    == AutoQueueDecision.Start, "After engine stops, advance to the next enabled quest");
+Console.WriteLine("Aether-current filtering checks passed.");

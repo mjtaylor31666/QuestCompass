@@ -36,7 +36,7 @@ public sealed class MainWindow : Window
     private uint? lastAutoCandidate;
     private string autoStatus = "";
 
-    private enum QueueState { Available, Accepted, Completed, NotAvailable, Unknown, Missing }
+    private enum QueueState { Available, Accepted, Completed, DisabledAetherCurrent, NotAvailable, Unknown, Missing }
     private sealed record QueuedQuest(uint RowId, string Name, QueueState State, bool HasMap);
 
     public MainWindow(QuestScanner scanner, WigglyBridge bridge, QueueConfiguration configuration) : base("Quest Compass")
@@ -124,6 +124,9 @@ public sealed class MainWindow : Window
         !Plugin.Conditions[ConditionFlag.WatchingCutscene] &&
         !Plugin.Conditions[ConditionFlag.WatchingCutscene78];
 
+    private bool IsQuestEnabled(uint rowId) =>
+        configuration.IncludeAetherCurrentQuests || !scanner.IsAetherCurrentQuest(rowId);
+
     private static bool IsCompleted(uint rowId) =>
         Plugin.Data.GetExcelSheet<Quest>().TryGetRow(rowId, out var quest) &&
         Plugin.Unlocks.IsQuestCompleted(quest);
@@ -159,11 +162,11 @@ public sealed class MainWindow : Window
             PruneCompleted();
             if (!autoStart) return;
             var queue = activeQueue!;
-            var next = AutoQueueAdvance.FirstUnfinished(queue.Items, IsCompleted);
+            var next = AutoQueueAdvance.FirstUnfinished(queue.Items, IsCompleted, IsQuestEnabled);
             var connected = bridge.TryGetRunning(out var running);
             var ready = GameReady();
             var active = advance.ActiveRequest;
-            var activeStillQueued = active.HasValue && queue.Contains(active.Value);
+            var activeStillQueued = active.HasValue && queue.Contains(active.Value) && IsQuestEnabled(active.Value);
             var activeCompleted = active.HasValue && IsCompleted(active.Value);
             string nextName = next.HasValue ? QuestName(next.Value) : "";
             string activeName = active.HasValue ? QuestName(active.Value) : nextName;
@@ -186,7 +189,7 @@ public sealed class MainWindow : Window
                 activeStillQueued, activeCompleted);
             autoStatus = decision switch
             {
-                AutoQueueDecision.Empty => "No unfinished quests in queue.",
+                AutoQueueDecision.Empty => queue.Count == 0 ? "No unfinished quests in queue." : "No enabled unfinished quests in queue.",
                 AutoQueueDecision.Disconnected => "Waiting for WigglyQuest/Questionable to connect.",
                 AutoQueueDecision.Busy => "WigglyQuest is busy; next in queue: " + nextName,
                 AutoQueueDecision.WaitingForGame => "Waiting for combat, loading or cutscene to finish.",
@@ -207,7 +210,7 @@ public sealed class MainWindow : Window
                 autoStatus += $" WigglyQuest: {engineName}.";
             }
 
-            if (decision == AutoQueueDecision.Start && next.HasValue)
+            if (decision == AutoQueueDecision.Start && next.HasValue && IsQuestEnabled(next.Value))
             {
                 bool accepted = bridge.Start((ushort)next.Value);
                 advance.RecordStart(next.Value, accepted, now);
@@ -254,6 +257,20 @@ public sealed class MainWindow : Window
         if (ImGui.Checkbox("Auto-start queue", ref enabled)) SetAutoStart(enabled);
         ImGui.TextDisabled("Starts each queued quest through WigglyQuest in order. Off stops new starts.");
         if (autoStart) ImGui.TextWrapped(autoStatus);
+
+        bool includeAether = configuration.IncludeAetherCurrentQuests;
+        if (ImGui.Checkbox("Include aether current quests", ref includeAether))
+        {
+            configuration.IncludeAetherCurrentQuests = includeAether;
+            nextMaintenance = DateTime.MinValue;
+            lastAutoCandidate = null;
+            SaveQueue();
+        }
+        if (!configuration.IncludeAetherCurrentQuests)
+        {
+            int paused = queue.Items.Count(id => !IsQuestEnabled(id));
+            ImGui.TextDisabled($"Aether current quests hidden from Available; skipped in queue ({paused} saved).");
+        }
         if (!scanSucceeded) ImGui.TextUnformatted("Quest scan failed. Refresh to retry. Your saved queue is unchanged.");
         if (!string.IsNullOrEmpty(notice)) ImGui.TextUnformatted(notice);
 
@@ -268,13 +285,14 @@ public sealed class MainWindow : Window
         ImGui.SetNextItemWidth(220);
         ImGui.InputTextWithHint("##search", "Search name or reason", ref search, 64);
         var shown = entries.Where(e =>
+            IsQuestEnabled(e.RowId) &&
             (!unlocksOnly || e.Score > 0) &&
             (e.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
              e.Why.Contains(search, StringComparison.OrdinalIgnoreCase))).ToList();
 
         ImGui.BeginDisabled(shown.Count == 0);
         if (ImGui.Button($"Queue all shown ({shown.Count})") &&
-            queue.QueueAll(shown.Select(e => e.RowId).Where(id => !IsCompleted(id))))
+            queue.QueueAll(shown.Select(e => e.RowId).Where(id => IsQuestEnabled(id) && !IsCompleted(id))))
             SaveQueue();
         ImGui.EndDisabled();
         ImGui.TextDisabled("Queue all adds the shown quests in priority order; other queued quests stay at the end.");
@@ -301,7 +319,7 @@ public sealed class MainWindow : Window
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
                     bool selected = queue.Contains(e.RowId);
-                    if (ImGui.Checkbox("##queued", ref selected) && (!selected || !IsCompleted(e.RowId)) &&
+                    if (ImGui.Checkbox("##queued", ref selected) && (!selected || (IsQuestEnabled(e.RowId) && !IsCompleted(e.RowId))) &&
                         queue.SetQueued(e.RowId, selected)) SaveQueue();
                     ImGui.TableNextColumn();
                     ImGui.TextUnformatted(e.Name);
@@ -345,7 +363,7 @@ public sealed class MainWindow : Window
                 .Where(row => row.State != QueueState.Completed).ToArray();
         }
         var rows = queueRows;
-        var next = rows.FirstOrDefault();
+        var next = rows.FirstOrDefault(row => row.State != QueueState.DisabledAetherCurrent);
 
         if (confirmClear)
         {
@@ -371,7 +389,7 @@ public sealed class MainWindow : Window
         if (next != null)
             ImGui.TextUnformatted($"Next: {next.Name} ({StatusText(next.State)})");
         else
-            ImGui.TextUnformatted("All queued quests are completed.");
+            ImGui.TextUnformatted("No enabled unfinished quests in queue.");
 
         var flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV |
                     ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable;
@@ -447,6 +465,7 @@ public sealed class MainWindow : Window
         if (string.IsNullOrEmpty(name)) name = $"Quest #{rowId}";
         var state = QueueState.Unknown;
         if (Plugin.Unlocks.IsQuestCompleted(quest)) state = QueueState.Completed;
+        else if (!IsQuestEnabled(rowId)) state = QueueState.DisabledAetherCurrent;
         else
         {
             var manager = QuestManager.Instance();
@@ -462,6 +481,7 @@ public sealed class MainWindow : Window
         QueueState.Available => "Available",
         QueueState.Accepted => "Accepted",
         QueueState.Completed => "Completed",
+        QueueState.DisabledAetherCurrent => "Aether current disabled",
         QueueState.NotAvailable => "Not available now",
         QueueState.Missing => "Quest not found",
         _ => "Unknown",
@@ -478,14 +498,14 @@ public sealed class MainWindow : Window
         }
         catch (Exception e)
         {
-            notice = "Could not save your queue to disk. It is still available for this session.";
+            notice = "Could not save Quest Compass settings to disk. Changes are available for this session.";
             Plugin.Log.Error(e, "Quest queue save failed");
         }
     }
 
     private void StartQuest(uint rowId)
     {
-        if (autoStart || IsCompleted(rowId)) return;
+        if (autoStart || IsCompleted(rowId) || !IsQuestEnabled(rowId)) return;
         if (!bridge.TryGetRunning(out var running) || running || !GameReady())
         {
             notice = "Wait until WigglyQuest is connected and idle, and the game is ready.";

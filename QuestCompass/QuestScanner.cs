@@ -43,6 +43,9 @@ public sealed class QuestScanner
                 jobUnlocks[job.UnlockQuest.RowId] = job.Name.ExtractText();
     }
 
+    /// <summary>Uses the same AetherCurrent sheet mapping as quest prioritization.</summary>
+    public bool IsAetherCurrentQuest(uint rowId) => aether.Contains(rowId);
+
     /// <summary>Number of MSQ and blue quests further down this quest's chain.</summary>
     private int Downstream(uint rowId, Dictionary<uint, uint> icons)
     {
@@ -118,7 +121,7 @@ public sealed class QuestScanner
             if (icons[q.RowId] == IconMsq) Add(10000, "Main story");
             if (jobUnlocks.TryGetValue(q.RowId, out var jobName)) Add(5000, $"Unlocks {jobName}");
             if (q.InstanceContentUnlock.RowId != 0) Add(3000, "Unlocks a duty");
-            if (aether.Contains(q.RowId)) Add(2000, "Aether current");
+            if (IsAetherCurrentQuest(q.RowId)) Add(2000, "Aether current");
             if (icons[q.RowId] == IconFeature) Add(1500, "Feature unlock (blue)");
             var chain = Downstream(q.RowId, icons);
             if (chain > 0) Add(Math.Min(chain, 40) * 100, $"Leads to {chain} key quests");
