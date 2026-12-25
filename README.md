@@ -18,6 +18,8 @@ Open `/qcompass`, click a quest's checkbox to add it to your saved queue, and se
 
 Uncheck **Include aether current quests** to hide all quests identified by the game's AetherCurrent reward sheet. Queue All only adds enabled quests; previously queued aether current quests stay saved with an "Aether current disabled" status and are skipped when choosing the next manual or automatic quest. Re-enable the checkbox to restore them in the saved order. The filter is saved in the local plugin configuration and does not cancel a quest already running through WigglyQuest. Because it excludes every quest that grants an aether current, it can also exclude main-story quests that grant one.
 
+Uncheck **Include DoH/DoL quests** to hide crafting- and gathering-specific quests, including class unlocks and dedicated class-supply/custom-delivery quests identified by game sheets. Mixed/all-class quests without a trade-specific requirement remain visible. Saved DoH/DoL quests are marked disabled and skipped in manual/automatic advancement; re-enabling restores them. This setting is persistent and independent of the aether-current filter. Quests whose crafting/gathering requirements are only in scripts may not be classified.
+
 Hover a quest name in either list to see gil, estimated base EXP, item and choice rewards, and known unlocks from the installed game data. Some scripted or conditional rewards are not represented in the reward sheets.
 
 Map works without WigglyQuest. With auto-start off, **Start next queued quest** is available when the first unfinished quest is available or accepted and WigglyQuest/Questionable is connected.
@@ -26,7 +28,7 @@ Map works without WigglyQuest. With auto-start off, **Start next queued quest** 
 
 Enable **Auto-start queue** in the Quest Compass window to start the first unfinished checked quest through WigglyQuest. Each start uses the documented WigglyQuest/Questionable single-quest IPC. When the game confirms completion, the finished entry is removed and saved; once WigglyQuest is idle, the next checked quest starts in the saved order. The status displays the current WigglyQuest quest when its IPC supplies the ID. Queue all shown follows the displayed priority order. The queue keeps running with the Quest Compass window closed. Auto-start defaults to off and must be enabled each session or after changing characters.
 
-Completed quests are removed automatically and disabled aether-current quests are skipped, but the first enabled unfinished quest is not bypassed if it is unavailable, unsupported or locked. The scheduler waits for combat, loading and cutscenes to end and does not interrupt existing WigglyQuest activity. If a requested quest stops unfinished or fails to start, it pauses rather than repeatedly restarting it. Turn auto-start off and on to retry, or uncheck the blocked quest. Turning the option off stops new requests; it does not cancel a quest already running in WigglyQuest.
+Completed quests are removed automatically and disabled aether-current or DoH/DoL quests are skipped, but the first enabled unfinished quest is not bypassed if it is unavailable, unsupported or locked. The scheduler waits for combat, loading and cutscenes to end and does not interrupt existing WigglyQuest activity. If a requested quest stops unfinished or fails to start, it pauses rather than repeatedly restarting it. Turn auto-start off and on to retry, or uncheck the blocked quest. Turning the option off stops new requests; it does not cancel a quest already running in WigglyQuest.
 
 ## Build and release
 

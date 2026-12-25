@@ -36,7 +36,7 @@ public sealed class MainWindow : Window
     private uint? lastAutoCandidate;
     private string autoStatus = "";
 
-    private enum QueueState { Available, Accepted, Completed, DisabledAetherCurrent, NotAvailable, Unknown, Missing }
+    private enum QueueState { Available, Accepted, Completed, DisabledAetherCurrent, DisabledCraftingGathering, DisabledBoth, NotAvailable, Unknown, Missing }
     private sealed record QueuedQuest(uint RowId, string Name, QueueState State, bool HasMap);
 
     public MainWindow(QuestScanner scanner, WigglyBridge bridge, QueueConfiguration configuration) : base("Quest Compass")
@@ -124,8 +124,10 @@ public sealed class MainWindow : Window
         !Plugin.Conditions[ConditionFlag.WatchingCutscene] &&
         !Plugin.Conditions[ConditionFlag.WatchingCutscene78];
 
-    private bool IsQuestEnabled(uint rowId) =>
-        configuration.IncludeAetherCurrentQuests || !scanner.IsAetherCurrentQuest(rowId);
+    private QuestKind DisabledKinds(uint rowId) => QuestFilter.DisabledKinds(scanner.GetQuestKinds(rowId),
+        configuration.IncludeAetherCurrentQuests, configuration.IncludeCraftingGatheringQuests);
+
+    private bool IsQuestEnabled(uint rowId) => DisabledKinds(rowId) == QuestKind.None;
 
     private static bool IsCompleted(uint rowId) =>
         Plugin.Data.GetExcelSheet<Quest>().TryGetRow(rowId, out var quest) &&
@@ -259,17 +261,22 @@ public sealed class MainWindow : Window
         if (autoStart) ImGui.TextWrapped(autoStatus);
 
         bool includeAether = configuration.IncludeAetherCurrentQuests;
-        if (ImGui.Checkbox("Include aether current quests", ref includeAether))
+        bool includeTrade = configuration.IncludeCraftingGatheringQuests;
+        bool filtersChanged = ImGui.Checkbox("Include aether current quests", ref includeAether);
+        ImGui.SameLine();
+        filtersChanged |= ImGui.Checkbox("Include DoH/DoL quests", ref includeTrade);
+        if (filtersChanged)
         {
             configuration.IncludeAetherCurrentQuests = includeAether;
+            configuration.IncludeCraftingGatheringQuests = includeTrade;
             nextMaintenance = DateTime.MinValue;
             lastAutoCandidate = null;
             SaveQueue();
         }
-        if (!configuration.IncludeAetherCurrentQuests)
+        if (!includeAether || !includeTrade)
         {
             int paused = queue.Items.Count(id => !IsQuestEnabled(id));
-            ImGui.TextDisabled($"Aether current quests hidden from Available; skipped in queue ({paused} saved).");
+            ImGui.TextDisabled($"Disabled quest types hidden from Available; skipped in queue ({paused} saved).");
         }
         if (!scanSucceeded) ImGui.TextUnformatted("Quest scan failed. Refresh to retry. Your saved queue is unchanged.");
         if (!string.IsNullOrEmpty(notice)) ImGui.TextUnformatted(notice);
@@ -363,7 +370,7 @@ public sealed class MainWindow : Window
                 .Where(row => row.State != QueueState.Completed).ToArray();
         }
         var rows = queueRows;
-        var next = rows.FirstOrDefault(row => row.State != QueueState.DisabledAetherCurrent);
+        var next = rows.FirstOrDefault(row => IsQuestEnabled(row.RowId));
 
         if (confirmClear)
         {
@@ -465,7 +472,15 @@ public sealed class MainWindow : Window
         if (string.IsNullOrEmpty(name)) name = $"Quest #{rowId}";
         var state = QueueState.Unknown;
         if (Plugin.Unlocks.IsQuestCompleted(quest)) state = QueueState.Completed;
-        else if (!IsQuestEnabled(rowId)) state = QueueState.DisabledAetherCurrent;
+        else if (!IsQuestEnabled(rowId))
+        {
+            state = DisabledKinds(rowId) switch
+            {
+                QuestKind.AetherCurrent => QueueState.DisabledAetherCurrent,
+                QuestKind.CraftingGathering => QueueState.DisabledCraftingGathering,
+                _ => QueueState.DisabledBoth,
+            };
+        }
         else
         {
             var manager = QuestManager.Instance();
@@ -482,6 +497,8 @@ public sealed class MainWindow : Window
         QueueState.Accepted => "Accepted",
         QueueState.Completed => "Completed",
         QueueState.DisabledAetherCurrent => "Aether current disabled",
+        QueueState.DisabledCraftingGathering => "DoH/DoL disabled",
+        QueueState.DisabledBoth => "Disabled by both filters",
         QueueState.NotAvailable => "Not available now",
         QueueState.Missing => "Quest not found",
         _ => "Unknown",

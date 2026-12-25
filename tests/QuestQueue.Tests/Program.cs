@@ -139,3 +139,33 @@ Check(filterAdvance.Evaluate(now, 10, true, true, true, true, Included(501), fal
 Check(filterAdvance.Evaluate(now, 10, true, false, true, true, Included(501), false)
     == AutoQueueDecision.Start, "After engine stops, advance to the next enabled quest");
 Console.WriteLine("Aether-current filtering checks passed.");
+
+Check(QuestFilter.IsTradeOnlyCategory(true, false), "Crafting/gathering-only job category");
+Check(!QuestFilter.IsTradeOnlyCategory(true, true), "Mixed or all-class category remains available");
+Check(!QuestFilter.IsTradeOnlyCategory(false, true), "Combat-only category is not DoH/DoL");
+Check(!QuestFilter.IsTradeOnlyCategory(false, false), "Empty category is not DoH/DoL");
+var categoryQueue = new QuestQueue(new List<uint> { 1, 2, 3, 4 });
+var kindsById = new Dictionary<uint, QuestKind>
+{
+    [1] = QuestKind.CraftingGathering,
+    [2] = QuestKind.AetherCurrent,
+    [3] = QuestKind.CraftingGathering | QuestKind.AetherCurrent,
+    [4] = QuestKind.None,
+};
+bool showTrade = false, showAether = true;
+bool Enabled(uint id) => QuestFilter.DisabledKinds(kindsById[id], showAether, showTrade) == QuestKind.None;
+Check(AutoQueueAdvance.FirstUnfinished(categoryQueue.Items, _ => false, Enabled) == 2,
+    "DoH/DoL off skips only crafting/gathering quests");
+showAether = false;
+Check(AutoQueueAdvance.FirstUnfinished(categoryQueue.Items, _ => false, Enabled) == 4,
+    "Both filters off skip every excluded type");
+Check(QuestFilter.DisabledKinds(kindsById[3], false, false) ==
+    (QuestKind.AetherCurrent | QuestKind.CraftingGathering), "Overlapping quest reports both filters");
+showTrade = true;
+Check(AutoQueueAdvance.FirstUnfinished(categoryQueue.Items, _ => false, Enabled) == 1,
+    "Turning on DoH/DoL restores quests independently of aether setting");
+showAether = true;
+Check(QuestFilter.DisabledKinds(kindsById[3], true, true) == QuestKind.None,
+    "Both filters on restores all quest types");
+Order(categoryQueue, 1, 2, 3, 4);
+Console.WriteLine("DoH/DoL and independent filter checks passed.");

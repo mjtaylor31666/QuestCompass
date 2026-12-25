@@ -18,6 +18,7 @@ public sealed class QuestScanner
     private readonly Dictionary<uint, List<uint>> children = new();
     private readonly Dictionary<uint, int> downstream = new();
     private readonly HashSet<uint> aether;
+    private readonly HashSet<uint> craftingGathering = new();
     private readonly Dictionary<uint, string> jobUnlocks = new();
 
     public QuestScanner(WigglyBridge bridge)
@@ -41,10 +42,60 @@ public sealed class QuestScanner
         foreach (var job in Plugin.Data.GetExcelSheet<ClassJob>())
             if (job.UnlockQuest.RowId != 0)
                 jobUnlocks[job.UnlockQuest.RowId] = job.Name.ExtractText();
+
+        // Job flags on ClassJobCategory use English abbreviations, regardless
+        // of the player's client language. DohDolJobIndex is -1 for battle jobs.
+        var jobs = Plugin.Data.GetExcelSheet<ClassJob>(Dalamud.Game.ClientLanguage.English)
+            .Where(j => j.RowId != 0 && !j.Abbreviation.IsEmpty).ToArray();
+        var tradeJobs = jobs.Where(j => j.DohDolJobIndex >= 0).Select(j => j.RowId).ToHashSet();
+        var tradeUnlockQuests = jobs.Where(j => tradeJobs.Contains(j.RowId) && j.UnlockQuest.RowId != 0)
+            .Select(j => j.UnlockQuest.RowId).ToHashSet();
+        var jobFlags = jobs.Select(j => (IsTrade: tradeJobs.Contains(j.RowId),
+            Property: typeof(ClassJobCategory).GetProperty(j.Abbreviation.ExtractText()))).ToArray();
+
+        var tradeCategories = new HashSet<uint>();
+        foreach (var category in Plugin.Data.GetExcelSheet<ClassJobCategory>())
+        {
+            bool allowsTrade = false, allowsOther = false;
+            foreach (var flag in jobFlags)
+            {
+                if (flag.Property?.GetValue(category) is not true) continue;
+                if (flag.IsTrade) allowsTrade = true;
+                else allowsOther = true;
+            }
+            if (QuestFilter.IsTradeOnlyCategory(allowsTrade, allowsOther))
+                tradeCategories.Add(category.RowId);
+        }
+
+        // Identify explicit DoH/DoL requirements, guild/class unlocks and
+        // dedicated class-supply/custom-delivery quests even if available
+        // to inspect or accept on another class. Do not exclude all-job quests
+        // merely because a crafter/gatherer could also complete them.
+        foreach (var quest in quests)
+        {
+            if (tradeCategories.Contains(quest.ClassJobCategory0.RowId) ||
+                tradeCategories.Contains(quest.ClassJobCategory1.RowId) ||
+                tradeJobs.Contains(quest.ClassJobRequired.RowId) ||
+                tradeJobs.Contains(quest.ClassJobUnlock.RowId) ||
+                tradeUnlockQuests.Contains(quest.RowId) ||
+                quest.QuestClassJobSupply.RowId != 0 ||
+                quest.SatisfactionNpc.RowId != 0)
+                craftingGathering.Add(quest.RowId);
+        }
     }
 
     /// <summary>Uses the same AetherCurrent sheet mapping as quest prioritization.</summary>
     public bool IsAetherCurrentQuest(uint rowId) => aether.Contains(rowId);
+
+    public bool IsCraftingGatheringQuest(uint rowId) => craftingGathering.Contains(rowId);
+
+    internal QuestKind GetQuestKinds(uint rowId)
+    {
+        var kinds = QuestKind.None;
+        if (IsAetherCurrentQuest(rowId)) kinds |= QuestKind.AetherCurrent;
+        if (IsCraftingGatheringQuest(rowId)) kinds |= QuestKind.CraftingGathering;
+        return kinds;
+    }
 
     /// <summary>Number of MSQ and blue quests further down this quest's chain.</summary>
     private int Downstream(uint rowId, Dictionary<uint, uint> icons)

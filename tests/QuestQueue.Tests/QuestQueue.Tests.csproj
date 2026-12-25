@@ -8,5 +8,6 @@
   <ItemGroup>
     <Compile Include="../../QuestCompass/QuestQueue.cs" Link="QuestQueue.cs" />
     <Compile Include="../../QuestCompass/AutoQueueAdvance.cs" Link="AutoQueueAdvance.cs" />
+    <Compile Include="../../QuestCompass/QuestFilter.cs" Link="QuestFilter.cs" />
   </ItemGroup>
 </Project>
