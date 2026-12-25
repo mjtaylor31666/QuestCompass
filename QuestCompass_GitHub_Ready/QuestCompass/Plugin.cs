@@ -1,0 +1,41 @@
+using Dalamud.Game.Command;
+using Dalamud.Interface.Windowing;
+using Dalamud.IoC;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+
+namespace QuestCompass;
+
+public sealed class Plugin : IDalamudPlugin
+{
+    [PluginService] internal static IDalamudPluginInterface Pi { get; private set; } = null!;
+    [PluginService] internal static ICommandManager Commands { get; private set; } = null!;
+    [PluginService] internal static IDataManager Data { get; private set; } = null!;
+    [PluginService] internal static IClientState Client { get; private set; } = null!;
+    [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
+    [PluginService] internal static IPluginLog Log { get; private set; } = null!;
+
+    private readonly WindowSystem windows = new("QuestCompass");
+    private readonly MainWindow main;
+
+    public Plugin()
+    {
+        var bridge = new WigglyBridge();
+        main = new MainWindow(new QuestScanner(bridge), bridge);
+        windows.AddWindow(main);
+        Commands.AddHandler("/qcompass", new CommandInfo((_, _) => main.Toggle())
+        {
+            HelpMessage = "Open Quest Compass",
+        });
+        Pi.UiBuilder.Draw += windows.Draw;
+        Pi.UiBuilder.OpenMainUi += main.Toggle;
+    }
+
+    public void Dispose()
+    {
+        Pi.UiBuilder.Draw -= windows.Draw;
+        Pi.UiBuilder.OpenMainUi -= main.Toggle;
+        Commands.RemoveHandler("/qcompass");
+        windows.RemoveAllWindows();
+    }
+}
