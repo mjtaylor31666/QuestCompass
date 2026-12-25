@@ -4,5 +4,5 @@
   "Punchline": "Available quests, biggest unlocks first.",
   "Description": "Lists available quests, ranks unlocks, shows reward tooltips, and keeps a per-character queue with optional automatic advancement through WigglyQuest.",
   "RepoUrl": "https://github.com/mjtaylor31666/QuestCompass",
-  "Changelog": "Added a saved Include DoH/DoL quests toggle for crafting/gathering-specific quests, class unlocks, and class-supply/custom-delivery quests. Disabled types are hidden from Available and skipped in manual/automatic queue advancement without deleting saved entries. The aether current filter works independently."
+  "Changelog": "Live job level/unlock tracking automatically hides above-level quests and reveals them after leveling or unlocking a job. Added Current job only filter and prevents starting quests whose declared job/level requirements do not match the equipped job, preserving queued entries."
 }

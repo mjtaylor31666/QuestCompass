@@ -169,3 +169,47 @@ Check(QuestFilter.DisabledKinds(kindsById[3], true, true) == QuestKind.None,
     "Both filters on restores all quest types");
 Order(categoryQueue, 1, 2, 3, 4);
 Console.WriteLine("DoH/DoL and independent filter checks passed.");
+
+var levels = new JobLevel[]
+{
+    new(1, "PLD", 59, true),
+    new(2, "BTN", 100, true),
+    new(3, "WAR", 100, false), // Shared EXP is not evidence the job is unlocked.
+};
+var battle = new QuestLevelRequirement(new JobRequirement(60, new HashSet<uint> {1, 3}), null);
+Check(battle.BestEligible(levels) == null, "Ignore higher level in a different category and locked jobs");
+var beforeLevelUp = new JobLevelSnapshot(1, levels.ToArray());
+levels[0] = levels[0] with { Level = 60 };
+Check(battle.BestEligible(levels)?.JobId == 1, "Reveal at the exact required level");
+Check(!beforeLevelUp.SameAs(new JobLevelSnapshot(1, levels)), "Detect level-up and refresh");
+Check(battle.BestEligible(levels, 2) == null, "Current job only excludes other eligible jobs");
+Check(battle.BestEligible(levels, 1)?.JobId == 1, "Correct equipped job can start");
+var crafting = new QuestLevelRequirement(new JobRequirement(80, new HashSet<uint> {2}), null);
+Check(crafting.BestEligible(levels)?.JobId == 2, "All-job view shows unlocked alternate job");
+Check(crafting.BestEligible(levels, 1) == null, "Do not start gathering quest on combat job");
+var extra = new QuestLevelRequirement(new JobRequirement(60, new HashSet<uint> {1}),
+    new JobRequirement(100, new HashSet<uint> {2}));
+Check(extra.BestEligible(levels)?.JobId == 1, "Satisfy a separate secondary level requirement");
+Check(extra.BestEligible(levels, 1) == null, "Single-job start must meet both declared requirements");
+var missingSecondary = new QuestLevelRequirement(new JobRequirement(60, new HashSet<uint> {1}),
+    new JobRequirement(101, new HashSet<uint> {2}));
+Check(missingSecondary.BestEligible(levels) == null, "Do not reveal a quest with an unmet secondary level");
+var specific = new QuestLevelRequirement(new JobRequirement(1, null, RequiredJob: 3), null);
+Check(specific.BestEligible(levels) == null, "Explicit required job must be unlocked");
+var priorUnlock = new JobLevelSnapshot(1, levels.ToArray());
+levels[2] = levels[2] with { Unlocked = true };
+Check(!priorUnlock.SameAs(new JobLevelSnapshot(1, levels)), "Detect job unlock even if level did not change");
+Check(specific.BestEligible(levels)?.JobId == 3, "Reveal after job unlock");
+var afterUnlock = new JobLevelSnapshot(1, levels.ToArray());
+Check(!afterUnlock.SameAs(new JobLevelSnapshot(2, levels)), "Detect equipped job changes");
+Check(afterUnlock.SameAs(new JobLevelSnapshot(1, levels.ToArray())), "No rescan when roster unchanged");
+var levelQueue = new QuestQueue(new List<uint> { 1001, 1002 });
+var reqs = new Dictionary<uint, QuestLevelRequirement> { [1001] = crafting, [1002] = battle };
+Check(AutoQueueAdvance.FirstUnfinished(levelQueue.Items, _ => false,
+    id => reqs[id].BestEligible(levels, 1).HasValue) == 1002,
+    "Queue skips wrong-job quest without deleting it");
+Check(AutoQueueAdvance.FirstUnfinished(levelQueue.Items, _ => false,
+    id => reqs[id].BestEligible(levels, 2).HasValue) == 1001,
+    "Queue restores eligible quest when changing jobs");
+Order(levelQueue, 1001, 1002);
+Console.WriteLine("Live quest level and job eligibility checks passed.");

@@ -36,7 +36,7 @@ public sealed class MainWindow : Window
     private uint? lastAutoCandidate;
     private string autoStatus = "";
 
-    private enum QueueState { Available, Accepted, Completed, DisabledAetherCurrent, DisabledCraftingGathering, DisabledBoth, NotAvailable, Unknown, Missing }
+    private enum QueueState { Available, Accepted, Completed, DisabledAetherCurrent, DisabledCraftingGathering, DisabledBoth, LevelLocked, WrongJob, NotAvailable, Unknown, Missing }
     private sealed record QueuedQuest(uint RowId, string Name, QueueState State, bool HasMap);
 
     public MainWindow(QuestScanner scanner, WigglyBridge bridge, QueueConfiguration configuration) : base("Quest Compass")
@@ -64,6 +64,7 @@ public sealed class MainWindow : Window
                 confirmClear = false;
                 scanSucceeded = false;
                 entries.Clear();
+                scanner.ResetJobLevels();
             }
             return false;
         }
@@ -83,6 +84,7 @@ public sealed class MainWindow : Window
             nextScan = DateTime.MinValue;
             scanSucceeded = false;
             entries.Clear();
+            scanner.ResetJobLevels();
             notice = "";
             PruneCompleted();
         }
@@ -129,6 +131,13 @@ public sealed class MainWindow : Window
 
     private bool IsQuestEnabled(uint rowId) => DisabledKinds(rowId) == QuestKind.None;
 
+    private bool CanDisplayQuest(uint rowId) => IsQuestEnabled(rowId) &&
+        scanner.MeetsRequiredLevels(rowId, configuration.CurrentJobOnly);
+
+    // WigglyQuest does not change the player's job on Quest Compass's behalf.
+    private bool CanStartOnCurrentJob(uint rowId) => IsQuestEnabled(rowId) &&
+        scanner.MeetsRequiredLevels(rowId, currentOnly: true);
+
     private static bool IsCompleted(uint rowId) =>
         Plugin.Data.GetExcelSheet<Quest>().TryGetRow(rowId, out var quest) &&
         Plugin.Unlocks.IsQuestCompleted(quest);
@@ -161,14 +170,22 @@ public sealed class MainWindow : Window
             if (!EnsureCharacter()) return;
             if (Plugin.Conditions[ConditionFlag.BetweenAreas] ||
                 Plugin.Conditions[ConditionFlag.BetweenAreas51]) return;
+            // A level-up, newly unlocked job, or equipped-job change invalidates
+            // both lists immediately rather than waiting for the periodic full scan.
+            if (scanner.RefreshJobLevels())
+            {
+                nextScan = DateTime.MinValue;
+                nextQueueRefresh = DateTime.MinValue;
+                lastAutoCandidate = null;
+            }
             PruneCompleted();
             if (!autoStart) return;
             var queue = activeQueue!;
-            var next = AutoQueueAdvance.FirstUnfinished(queue.Items, IsCompleted, IsQuestEnabled);
+            var next = AutoQueueAdvance.FirstUnfinished(queue.Items, IsCompleted, CanStartOnCurrentJob);
             var connected = bridge.TryGetRunning(out var running);
             var ready = GameReady();
             var active = advance.ActiveRequest;
-            var activeStillQueued = active.HasValue && queue.Contains(active.Value) && IsQuestEnabled(active.Value);
+            var activeStillQueued = active.HasValue && queue.Contains(active.Value) && CanStartOnCurrentJob(active.Value);
             var activeCompleted = active.HasValue && IsCompleted(active.Value);
             string nextName = next.HasValue ? QuestName(next.Value) : "";
             string activeName = active.HasValue ? QuestName(active.Value) : nextName;
@@ -191,7 +208,7 @@ public sealed class MainWindow : Window
                 activeStillQueued, activeCompleted);
             autoStatus = decision switch
             {
-                AutoQueueDecision.Empty => queue.Count == 0 ? "No unfinished quests in queue." : "No enabled unfinished quests in queue.",
+                AutoQueueDecision.Empty => queue.Count == 0 ? "No unfinished quests in queue." : "No queued quests match your current job, level and enabled filters.",
                 AutoQueueDecision.Disconnected => "Waiting for WigglyQuest/Questionable to connect.",
                 AutoQueueDecision.Busy => "WigglyQuest is busy; next in queue: " + nextName,
                 AutoQueueDecision.WaitingForGame => "Waiting for combat, loading or cutscene to finish.",
@@ -212,7 +229,7 @@ public sealed class MainWindow : Window
                 autoStatus += $" WigglyQuest: {engineName}.";
             }
 
-            if (decision == AutoQueueDecision.Start && next.HasValue && IsQuestEnabled(next.Value))
+            if (decision == AutoQueueDecision.Start && next.HasValue && CanStartOnCurrentJob(next.Value))
             {
                 bool accepted = bridge.Start((ushort)next.Value);
                 advance.RecordStart(next.Value, accepted, now);
@@ -273,11 +290,18 @@ public sealed class MainWindow : Window
             lastAutoCandidate = null;
             SaveQueue();
         }
-        if (!includeAether || !includeTrade)
+        bool currentOnly = configuration.CurrentJobOnly;
+        if (ImGui.Checkbox("Current job only", ref currentOnly))
         {
-            int paused = queue.Items.Count(id => !IsQuestEnabled(id));
-            ImGui.TextDisabled($"Disabled quest types hidden from Available; skipped in queue ({paused} saved).");
+            configuration.CurrentJobOnly = currentOnly;
+            SaveQueue();
         }
+        var currentJob = Plugin.Data.GetExcelSheet<ClassJob>().TryGetRow(Plugin.Player.ClassJob.RowId, out var currentClass)
+            ? currentClass.Abbreviation.ExtractText() : "Current job";
+        ImGui.TextDisabled($"{currentJob} Lv {Plugin.Player.Level} | Quest levels update automatically.");
+        int paused = queue.Items.Count(id => !CanStartOnCurrentJob(id));
+        if (paused > 0)
+            ImGui.TextDisabled($"{paused} saved quests paused by quest filters or current job/level.");
         if (!scanSucceeded) ImGui.TextUnformatted("Quest scan failed. Refresh to retry. Your saved queue is unchanged.");
         if (!string.IsNullOrEmpty(notice)) ImGui.TextUnformatted(notice);
 
@@ -292,14 +316,14 @@ public sealed class MainWindow : Window
         ImGui.SetNextItemWidth(220);
         ImGui.InputTextWithHint("##search", "Search name or reason", ref search, 64);
         var shown = entries.Where(e =>
-            IsQuestEnabled(e.RowId) &&
+            CanDisplayQuest(e.RowId) &&
             (!unlocksOnly || e.Score > 0) &&
             (e.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
              e.Why.Contains(search, StringComparison.OrdinalIgnoreCase))).ToList();
 
         ImGui.BeginDisabled(shown.Count == 0);
         if (ImGui.Button($"Queue all shown ({shown.Count})") &&
-            queue.QueueAll(shown.Select(e => e.RowId).Where(id => IsQuestEnabled(id) && !IsCompleted(id))))
+            queue.QueueAll(shown.Select(e => e.RowId).Where(id => CanDisplayQuest(id) && !IsCompleted(id))))
             SaveQueue();
         ImGui.EndDisabled();
         ImGui.TextDisabled("Queue all adds the shown quests in priority order; other queued quests stay at the end.");
@@ -326,7 +350,7 @@ public sealed class MainWindow : Window
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
                     bool selected = queue.Contains(e.RowId);
-                    if (ImGui.Checkbox("##queued", ref selected) && (!selected || (IsQuestEnabled(e.RowId) && !IsCompleted(e.RowId))) &&
+                    if (ImGui.Checkbox("##queued", ref selected) && (!selected || (CanDisplayQuest(e.RowId) && !IsCompleted(e.RowId))) &&
                         queue.SetQueued(e.RowId, selected)) SaveQueue();
                     ImGui.TableNextColumn();
                     ImGui.TextUnformatted(e.Name);
@@ -340,7 +364,9 @@ public sealed class MainWindow : Window
                     if (!autoStart && bridge.Connected)
                     {
                         ImGui.SameLine();
+                        ImGui.BeginDisabled(!CanStartOnCurrentJob(e.RowId));
                         if (ImGui.SmallButton("Start")) StartQuest(e.RowId);
+                        ImGui.EndDisabled();
                     }
                 }
                 finally { ImGui.PopID(); }
@@ -370,7 +396,7 @@ public sealed class MainWindow : Window
                 .Where(row => row.State != QueueState.Completed).ToArray();
         }
         var rows = queueRows;
-        var next = rows.FirstOrDefault(row => IsQuestEnabled(row.RowId));
+        var next = rows.FirstOrDefault(row => CanStartOnCurrentJob(row.RowId));
 
         if (confirmClear)
         {
@@ -396,7 +422,7 @@ public sealed class MainWindow : Window
         if (next != null)
             ImGui.TextUnformatted($"Next: {next.Name} ({StatusText(next.State)})");
         else
-            ImGui.TextUnformatted("No enabled unfinished quests in queue.");
+            ImGui.TextUnformatted("No queued quests match your current job, level and enabled filters.");
 
         var flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV |
                     ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable;
@@ -481,6 +507,8 @@ public sealed class MainWindow : Window
                 _ => QueueState.DisabledBoth,
             };
         }
+        else if (!scanner.MeetsRequiredLevels(rowId)) state = QueueState.LevelLocked;
+        else if (!scanner.MeetsRequiredLevels(rowId, currentOnly: true)) state = QueueState.WrongJob;
         else
         {
             var manager = QuestManager.Instance();
@@ -499,6 +527,8 @@ public sealed class MainWindow : Window
         QueueState.DisabledAetherCurrent => "Aether current disabled",
         QueueState.DisabledCraftingGathering => "DoH/DoL disabled",
         QueueState.DisabledBoth => "Disabled by both filters",
+        QueueState.LevelLocked => "Level/job requirement not met",
+        QueueState.WrongJob => "Switch to eligible job",
         QueueState.NotAvailable => "Not available now",
         QueueState.Missing => "Quest not found",
         _ => "Unknown",
@@ -522,7 +552,13 @@ public sealed class MainWindow : Window
 
     private void StartQuest(uint rowId)
     {
-        if (autoStart || IsCompleted(rowId) || !IsQuestEnabled(rowId)) return;
+        if (autoStart || IsCompleted(rowId)) return;
+        if (scanner.RefreshJobLevels())
+        {
+            nextScan = DateTime.MinValue;
+            nextQueueRefresh = DateTime.MinValue;
+        }
+        if (!CanStartOnCurrentJob(rowId)) return;
         if (!bridge.TryGetRunning(out var running) || running || !GameReady())
         {
             notice = "Wait until WigglyQuest is connected and idle, and the game is ready.";
