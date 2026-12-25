@@ -1,1 +1,23 @@
-[]
+[
+  {
+    "Author": "mjtaylor31666",
+    "Name": "Quest Compass",
+    "InternalName": "QuestCompass",
+    "AssemblyVersion": "0.1.0.0",
+    "Description": "Lists quests you can pick up now and ranks them by what they unlock. Uses WigglyQuest when loaded.",
+    "ApplicableVersion": "any",
+    "RepoUrl": "https://github.com/mjtaylor31666/QuestCompass",
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "LoadPriority": 0,
+    "Punchline": "Available quests, biggest unlocks first.",
+    "AcceptsFeedback": true,
+    "IsHide": false,
+    "IsTestingExclusive": false,
+    "DownloadLinkInstall": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.1.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.1.0.0/latest.zip",
+    "LastUpdate": "1798212047"
+  }
+]
