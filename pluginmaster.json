@@ -3,7 +3,7 @@
     "Author": "mjtaylor31666",
     "Name": "Quest Compass",
     "InternalName": "QuestCompass",
-    "AssemblyVersion": "0.9.0.0",
+    "AssemblyVersion": "0.9.1.0",
     "Description": "Lists available quests, ranks unlocks, shows reward tooltips, and keeps a per-character queue with optional automatic advancement through WigglyQuest.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/mjtaylor31666/QuestCompass",
@@ -13,12 +13,12 @@
     "CanUnloadAsync": false,
     "LoadPriority": 0,
     "Punchline": "Available quests, biggest unlocks first.",
-    "Changelog": "Smart Queue uses WigglyQuest live checks, skips blocked or failed quests, and offers Skip current quest, a persistent per-character Skipped quests view, Retry and Retry all. Strict support is optional; unverified paths no longer block Smart Queue.",
+    "Changelog": "Added independent, clearable search bars for Available quests and Queue with match counts. Search by quest name, unlock reason or job in Available quests, and name or status in Queue. Queue search does not change saved order or automatic advancement.",
     "AcceptsFeedback": true,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.9.0.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.9.0.0/latest.zip",
-    "LastUpdate": "1798218375"
+    "DownloadLinkInstall": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.9.1.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.9.1.0/latest.zip",
+    "LastUpdate": "1798219168"
   }
 ]
