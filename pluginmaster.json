@@ -3,7 +3,7 @@
     "Author": "mjtaylor31666",
     "Name": "Quest Compass",
     "InternalName": "QuestCompass",
-    "AssemblyVersion": "0.4.0.0",
+    "AssemblyVersion": "0.5.0.0",
     "Description": "Lists available quests, ranks unlocks, shows reward tooltips, and keeps a per-character queue with optional automatic advancement through WigglyQuest.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/mjtaylor31666/QuestCompass",
@@ -13,12 +13,12 @@
     "CanUnloadAsync": false,
     "LoadPriority": 0,
     "Punchline": "Available quests, biggest unlocks first.",
-    "Changelog": "Added hoverable quest rewards and unlocks in both lists, automatic removal of completed quests even with auto-start disabled, and next-quest WigglyQuest handoff/status improvements.",
+    "Changelog": "Added a saved Include aether current quests toggle. Disable it to hide aether-current reward quests, exclude them from Queue All, and skip queued aether current quests during manual and automatic advancement without deleting them.",
     "AcceptsFeedback": true,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.4.0.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.4.0.0/latest.zip",
-    "LastUpdate": "1798215318"
+    "DownloadLinkInstall": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.5.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.5.0.0/latest.zip",
+    "LastUpdate": "1798215851"
   }
 ]
