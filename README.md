@@ -16,7 +16,13 @@ Save, open `/xlplugins`, and search for Quest Compass. If the feed is empty, the
 
 Open `/qcompass`, click a quest's checkbox to add it to your saved queue, and select **Queue (N)** to see quests in the order you chose. **Queue all shown (N)** adds every quest currently displayed, highest priority first, with previously queued quests outside the filter retained at the end. Clear search and turn off Only unlocks to queue all available quests. Use **Up** and **Down** to reorder, and uncheck a quest to remove it. Completed and accepted quests stay visible even when they disappear from the available list. **Remove completed** clears completed quests; **Clear queue** removes everything after confirmation. The list is saved separately for each character in your local Dalamud configuration.
 
-Map works without WigglyQuest. **Start next queued quest** is shown only when the first unfinished quest is currently available and the optional WigglyQuest/Questionable IPC is connected. Starting is always a manual click; the plugin does not automatically complete quests or advance the queue.
+Map works without WigglyQuest. With auto-start off, **Start next queued quest** is available when the first unfinished quest is available or accepted and WigglyQuest/Questionable is connected.
+
+### Auto-start queue
+
+Enable **Auto-start queue** in the Quest Compass window to start the first unfinished checked quest through WigglyQuest. When the game reports that quest completed and WigglyQuest is idle, the next checked quest starts in the saved order. Queue all shown follows the displayed priority order. The queue keeps running with the Quest Compass window closed. Auto-start defaults to off and must be enabled each session or after changing characters.
+
+Completed quests are skipped, but the first unfinished quest is not bypassed if it is unavailable, unsupported or locked. The scheduler waits for combat, loading and cutscenes to end and does not interrupt existing WigglyQuest activity. If a requested quest stops unfinished or fails to start, it pauses rather than repeatedly restarting it. Turn auto-start off and on to retry, or uncheck the blocked quest. Turning the option off stops new requests; it does not cancel a quest already running in WigglyQuest.
 
 ## Build and release
 

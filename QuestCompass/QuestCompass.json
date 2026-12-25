@@ -2,7 +2,7 @@
   "Author": "mjtaylor31666",
   "Name": "Quest Compass",
   "Punchline": "Available quests, biggest unlocks first.",
-  "Description": "Lists available quests, ranks important unlocks, and saves a per-character quest queue. Optional WigglyQuest integration when available.",
+  "Description": "Lists available quests, ranks important unlocks, and saves a per-character quest queue with optional automatic advancement through WigglyQuest.",
   "RepoUrl": "https://github.com/mjtaylor31666/QuestCompass",
-  "Changelog": "Added quest checkboxes, Queue All in highest-priority-first order, per-character saved queue, reorder controls, quest status and manual start-next."
+  "Changelog": "Added toggleable Auto-start queue: runs the first unfinished checked quest, waits for completion, then advances in saved order. Pauses on failed starts or unfinished stops, and improves WigglyQuest IPC connection detection."
 }

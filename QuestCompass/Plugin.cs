@@ -16,6 +16,8 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IPlayerState Player { get; private set; } = null!;
     [PluginService] internal static IUnlockState Unlocks { get; private set; } = null!;
     [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
+    [PluginService] internal static IFramework Framework { get; private set; } = null!;
+    [PluginService] internal static ICondition Conditions { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     private readonly WindowSystem windows = new("QuestCompass");
@@ -37,12 +39,14 @@ public sealed class Plugin : IDalamudPlugin
         {
             HelpMessage = "Open Quest Compass",
         });
+        Framework.Update += main.OnFrameworkUpdate;
         Pi.UiBuilder.Draw += windows.Draw;
         Pi.UiBuilder.OpenMainUi += main.Toggle;
     }
 
     public void Dispose()
     {
+        Framework.Update -= main.OnFrameworkUpdate;
         Pi.UiBuilder.Draw -= windows.Draw;
         Pi.UiBuilder.OpenMainUi -= main.Toggle;
         Commands.RemoveHandler("/qcompass");

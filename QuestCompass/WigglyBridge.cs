@@ -1,37 +1,47 @@
 using System;
+using System.Globalization;
 using FFXIVClientStructs.FFXIV.Client.Game;
 
 namespace QuestCompass;
 
-/// <summary>
-/// Talks to WigglyQuest over Dalamud IPC. The gate names follow the original Questionable
-/// plugin, and both prefixes are tried. If neither answers, the game's own quest flags are used.
-/// </summary>
+/// <summary>Optional WigglyQuest/Questionable IPC; completed quests use the game quest log.</summary>
 public sealed class WigglyBridge
 {
-    private static readonly string[] Prefixes = ["WigglyQuest", "Questionable"];
+    private static readonly string[] Prefixes = ["Questionable", "WigglyQuest"];
     private string? prefix;
 
     public bool Connected => prefix != null;
     public string Status => Connected
-        ? $"Completion data: WigglyQuest ({prefix}.* IPC)"
-        : "WigglyQuest not answering. Completion data: game quest log";
+        ? $"WigglyQuest/Questionable connected ({prefix}.* IPC)"
+        : "WigglyQuest/Questionable not connected. Map and queue still work.";
 
-    public void Probe()
+    public void Probe() => TryGetRunning(out _);
+
+    public bool TryGetRunning(out bool running)
     {
+        if (prefix != null && TryRunning(prefix, out running)) return true;
         prefix = null;
-        foreach (var p in Prefixes)
+        foreach (var candidate in Prefixes)
         {
-            try
-            {
-                Plugin.Pi.GetIpcSubscriber<string, bool>($"{p}.IsQuestComplete").InvokeFunc("1");
-                prefix = p;
-                return;
-            }
-            catch (Exception e)
-            {
-                Plugin.Log.Debug(e, "No IPC under prefix {Prefix}", p);
-            }
+            if (!TryRunning(candidate, out running)) continue;
+            prefix = candidate;
+            return true;
+        }
+        running = false;
+        return false;
+    }
+
+    private static bool TryRunning(string candidate, out bool running)
+    {
+        try
+        {
+            running = Plugin.Pi.GetIpcSubscriber<bool>($"{candidate}.IsRunning").InvokeFunc();
+            return true;
+        }
+        catch
+        {
+            running = false;
+            return false;
         }
     }
 
@@ -40,16 +50,17 @@ public sealed class WigglyBridge
         if (prefix == null) return null;
         try
         {
-            return Plugin.Pi.GetIpcSubscriber<string, bool>($"{prefix}.{gate}").InvokeFunc(id.ToString());
+            return Plugin.Pi.GetIpcSubscriber<string, bool>($"{prefix}.{gate}")
+                .InvokeFunc(id.ToString(CultureInfo.InvariantCulture));
         }
         catch (Exception e)
         {
-            Plugin.Log.Debug(e, "IPC {Gate} failed", gate);
+            if (gate == "StartSingleQuest") Plugin.Log.Debug(e, "IPC {Gate} failed", gate);
             return null;
         }
     }
 
-    public bool IsComplete(ushort id) => Call("IsQuestComplete", id) ?? QuestManager.IsQuestComplete(id);
-    public bool IsUnobtainable(ushort id) => Call("IsQuestUnobtainable", id) ?? false;
-    public bool Start(ushort id) => Call("StartSingleQuest", id) ?? false;
+    public bool IsComplete(ushort id) => QuestManager.IsQuestComplete(id);
+    public bool CanStart(ushort id) => Call("IsQuestLocked", id) == false;
+    public bool Start(ushort id) => Call("StartSingleQuest", id) == true;
 }

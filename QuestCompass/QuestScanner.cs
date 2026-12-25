@@ -109,7 +109,7 @@ public sealed class QuestScanner
                             typeof(ClassJobCategory).GetProperty(j.Abbr)?.GetValue(category) is true)
                 .OrderByDescending(j => j.Level)
                 .ToList();
-            if (eligible.Count == 0 || bridge.IsUnobtainable(id)) continue;
+            if (eligible.Count == 0) continue;
 
             var score = 0;
             var why = new List<string>();

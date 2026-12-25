@@ -55,3 +55,36 @@ Check(bulk.RemoveWhere(_ => true), "Clear all");
 Order(bulk);
 Check(!bulk.Contains(30) && !bulk.Contains(20), "Clear all resets membership");
 Console.WriteLine("Quest queue checks passed.");
+
+var auto = new AutoQueueAdvance();
+var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+var ordered = new uint[] { 30, 10, 20 };
+Check(AutoQueueAdvance.FirstUnfinished(ordered, _ => false) == 30, "Use saved order, not numeric ID");
+Check(AutoQueueAdvance.FirstUnfinished(ordered, id => id == 30) == 10, "Skip completed quests only");
+Check(AutoQueueAdvance.FirstUnfinished(ordered, _ => true) == null, "All completed means no next quest");
+AutoQueueDecision Decide(uint? id = 30, bool connected = true, bool running = false,
+    bool ready = true, bool eligible = true, bool queued = true, bool done = false, int seconds = 0)
+    => auto.Evaluate(now.AddSeconds(seconds), id, connected, running, ready, eligible, queued, done);
+Check(Decide(id: null) == AutoQueueDecision.Empty, "An empty or completed queue never starts");
+Check(Decide(connected: false) == AutoQueueDecision.Disconnected, "Missing WigglyQuest cannot start");
+Check(Decide(running: true) == AutoQueueDecision.Busy, "Do not interrupt existing WigglyQuest work");
+Check(Decide(ready: false) == AutoQueueDecision.WaitingForGame, "Wait for the game");
+Check(Decide(eligible: false) == AutoQueueDecision.Blocked, "Do not bypass the first unfinished quest");
+Check(Decide() == AutoQueueDecision.Start, "Start first eligible unfinished quest");
+auto.RecordStart(30, true, now);
+Check(Decide(seconds: 1) == AutoQueueDecision.WaitingForQuest, "Acknowledgement is not completion; no duplicate");
+Check(Decide(running: true, seconds: 12) == AutoQueueDecision.WaitingForQuest, "Wait while running");
+Check(Decide(ready: false, seconds: 20) == AutoQueueDecision.WaitingForQuest, "Loading does not count as a stopped quest");
+Check(Decide(seconds: 25) == AutoQueueDecision.WaitingForQuest, "Allow quest completion grace");
+Check(Decide(seconds: 36) == AutoQueueDecision.RetryRequired, "Stopped unfinished quest pauses instead of restarting");
+Check(Decide(seconds: 99) == AutoQueueDecision.RetryRequired, "Do not repeatedly retry");
+Check(Decide(id: 10, done: true, running: true) == AutoQueueDecision.Busy, "Completion does not interrupt engine");
+Check(Decide(id: 10) == AutoQueueDecision.Start, "Advance only after actual completion and idle engine");
+auto.RecordStart(10, false, now);
+Check(Decide(id: 10) == AutoQueueDecision.RetryRequired, "Failed start pauses");
+Check(Decide(id: 20, queued: false, running: true) == AutoQueueDecision.Busy, "Unchecked pending quest does not interrupt running work");
+Check(Decide(id: 20) == AutoQueueDecision.Start, "Continue in order after removing blocked quest");
+auto.RecordStart(20, false, now);
+auto.Reset();
+Check(Decide(id: 20) == AutoQueueDecision.Start, "Toggling resets explicit retry state");
+Console.WriteLine("Automatic quest queue checks passed.");

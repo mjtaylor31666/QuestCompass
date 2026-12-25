@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Plugin.Services;
 using Dalamud.Game.Text.SeStringHandling.Payloads;
 using Dalamud.Interface.Windowing;
 using FFXIVClientStructs.FFXIV.Client.Game;
@@ -27,6 +29,11 @@ public sealed class MainWindow : Window
     private DateTime nextQueueRefresh = DateTime.MinValue;
     private QueuedQuest[] queueRows = Array.Empty<QueuedQuest>();
     private bool confirmClear;
+    private bool autoStart;
+    private readonly AutoQueueAdvance advance = new();
+    private DateTime nextAutoCheck = DateTime.MinValue;
+    private uint? lastAutoCandidate;
+    private string autoStatus = "";
 
     private enum QueueState { Available, Accepted, Completed, NotAvailable, Unknown, Missing }
     private sealed record QueuedQuest(uint RowId, string Name, QueueState State, bool HasMap);
@@ -42,24 +49,31 @@ public sealed class MainWindow : Window
 
     public override void OnOpen() => nextScan = DateTime.MinValue;
 
-    public override void Draw()
+    private bool EnsureCharacter()
     {
-        if (!Plugin.Client.IsLoggedIn || !Plugin.Player.IsLoaded || Plugin.Player.ContentId == 0)
+        if (!Plugin.Client.IsLoggedIn)
         {
-            activeCharacter = 0;
-            activeQueue = null;
-            queueRows = Array.Empty<QueuedQuest>();
-            nextQueueRefresh = DateTime.MinValue;
-            confirmClear = false;
-            scanSucceeded = false;
-            entries.Clear();
-            ImGui.TextUnformatted("Log in to see your quests.");
-            return;
+            if (activeCharacter != 0 || autoStart)
+            {
+                SetAutoStart(false);
+                activeCharacter = 0;
+                activeQueue = null;
+                queueRows = Array.Empty<QueuedQuest>();
+                nextQueueRefresh = DateTime.MinValue;
+                confirmClear = false;
+                scanSucceeded = false;
+                entries.Clear();
+            }
+            return false;
         }
+
+        // Player state can be unavailable briefly during a zone change.
+        if (!Plugin.Player.IsLoaded || Plugin.Player.ContentId == 0) return false;
 
         ulong contentId = Plugin.Player.ContentId;
         if (activeCharacter != contentId || activeQueue == null)
         {
+            SetAutoStart(false);
             activeCharacter = contentId;
             activeQueue = configuration.ForCharacter(contentId);
             queueRows = Array.Empty<QueuedQuest>();
@@ -70,30 +84,134 @@ public sealed class MainWindow : Window
             entries.Clear();
             notice = "";
         }
+        return true;
+    }
+
+    private void RefreshScan()
+    {
+        nextScan = DateTime.UtcNow.AddSeconds(60);
+        nextQueueRefresh = DateTime.MinValue;
+        try
+        {
+            entries = scanner.Scan();
+            scanSucceeded = true;
+        }
+        catch (Exception e)
+        {
+            scanSucceeded = false;
+            entries.Clear();
+            Plugin.Log.Error(e, "Quest scan failed");
+        }
+    }
+
+    private void SetAutoStart(bool enabled)
+    {
+        autoStart = enabled;
+        advance.Reset();
+        nextAutoCheck = DateTime.MinValue;
+        lastAutoCandidate = null;
+        autoStatus = enabled ? "Checking queue..." : "";
+    }
+
+    private static bool GameReady() =>
+        !Plugin.Conditions[ConditionFlag.InCombat] &&
+        !Plugin.Conditions[ConditionFlag.BetweenAreas] &&
+        !Plugin.Conditions[ConditionFlag.BetweenAreas51] &&
+        !Plugin.Conditions[ConditionFlag.OccupiedInEvent] &&
+        !Plugin.Conditions[ConditionFlag.OccupiedInCutSceneEvent] &&
+        !Plugin.Conditions[ConditionFlag.WatchingCutscene] &&
+        !Plugin.Conditions[ConditionFlag.WatchingCutscene78];
+
+    private static bool IsCompleted(uint rowId) =>
+        Plugin.Data.GetExcelSheet<Quest>().TryGetRow(rowId, out var quest) &&
+        Plugin.Unlocks.IsQuestCompleted(quest);
+
+    // Runs on the framework thread, even when the Quest Compass window is closed.
+    internal void OnFrameworkUpdate(IFramework framework)
+    {
+        if (!autoStart) return;
+        var now = DateTime.UtcNow;
+        if (now < nextAutoCheck) return;
+        nextAutoCheck = now.AddSeconds(1);
+
+        try
+        {
+            if (!EnsureCharacter() || !autoStart) return;
+            var queue = activeQueue!;
+            var next = AutoQueueAdvance.FirstUnfinished(queue.Items, IsCompleted);
+            var connected = bridge.TryGetRunning(out var running);
+            var ready = GameReady();
+            var active = advance.ActiveRequest;
+            var activeStillQueued = active.HasValue && queue.Contains(active.Value);
+            var activeCompleted = active.HasValue && IsCompleted(active.Value);
+
+            bool eligible = false;
+            if (next.HasValue && connected && !running && ready &&
+                (!activeStillQueued || activeCompleted))
+            {
+                if (lastAutoCandidate != next || now >= nextScan)
+                {
+                    lastAutoCandidate = next;
+                    RefreshScan();
+                }
+                var row = Describe(next.Value, entries.Any(e => e.RowId == next.Value));
+                eligible = (row.State is QueueState.Available or QueueState.Accepted) &&
+                           bridge.CanStart((ushort)next.Value);
+            }
+
+            var decision = advance.Evaluate(now, next, connected, running, ready, eligible,
+                activeStillQueued, activeCompleted);
+            autoStatus = decision switch
+            {
+                AutoQueueDecision.Empty => "No unfinished quests in queue.",
+                AutoQueueDecision.Disconnected => "Waiting for WigglyQuest/Questionable to connect.",
+                AutoQueueDecision.Busy => "Waiting for WigglyQuest to finish its current work.",
+                AutoQueueDecision.WaitingForGame => "Waiting for combat, loading or cutscene to finish.",
+                AutoQueueDecision.Blocked => "Waiting: first unfinished quest is unavailable or not supported by WigglyQuest.",
+                AutoQueueDecision.WaitingForQuest => "Waiting for the requested quest to complete.",
+                AutoQueueDecision.RetryRequired => "Paused: quest did not finish or start. Toggle Auto-start off/on to retry, or uncheck it.",
+                _ => "Starting next queued quest...",
+            };
+
+            if (decision == AutoQueueDecision.Start && next.HasValue)
+            {
+                bool accepted = bridge.Start((ushort)next.Value);
+                advance.RecordStart(next.Value, accepted, now);
+                autoStatus = accepted
+                    ? "Start requested; waiting for the quest to complete."
+                    : "Paused: start failed. Toggle Auto-start off/on to retry, or uncheck it.";
+                nextQueueRefresh = DateTime.MinValue;
+            }
+        }
+        catch (Exception e)
+        {
+            SetAutoStart(false);
+            notice = "Auto-start turned off after an error. Check the Dalamud log.";
+            Plugin.Log.Error(e, "Automatic quest queue failed");
+        }
+    }
+
+    public override void Draw()
+    {
+        if (!EnsureCharacter())
+        {
+            ImGui.TextUnformatted("Log in to see your quests.");
+            return;
+        }
         var queue = activeQueue!;
 
         if (ImGui.Button("Refresh") || DateTime.UtcNow >= nextScan)
-        {
-            nextScan = DateTime.UtcNow.AddSeconds(60);
-            nextQueueRefresh = DateTime.MinValue;
-            try
-            {
-                entries = scanner.Scan();
-                scanSucceeded = true;
-            }
-            catch (Exception e)
-            {
-                scanSucceeded = false;
-                entries.Clear();
-                Plugin.Log.Error(e, "Quest scan failed");
-            }
-        }
+            RefreshScan();
 
         ImGui.SameLine();
         if (ImGui.RadioButton("Available quests", !queueView)) queueView = false;
         ImGui.SameLine();
         if (ImGui.RadioButton($"Queue ({queue.Count})", queueView)) queueView = true;
         ImGui.TextDisabled(bridge.Status);
+        bool enabled = autoStart;
+        if (ImGui.Checkbox("Auto-start queue", ref enabled)) SetAutoStart(enabled);
+        ImGui.TextDisabled("Starts one quest at a time in queue order. Off stops new starts.");
+        if (autoStart) ImGui.TextWrapped(autoStatus);
         if (!scanSucceeded) ImGui.TextUnformatted("Quest scan failed. Refresh to retry. Your saved queue is unchanged.");
         if (!string.IsNullOrEmpty(notice)) ImGui.TextUnformatted(notice);
 
@@ -150,7 +268,7 @@ public sealed class MainWindow : Window
                     ImGui.TextUnformatted(e.Why);
                     ImGui.TableNextColumn();
                     if (ImGui.SmallButton("Map")) ShowOnMap(e.RowId);
-                    if (bridge.Connected)
+                    if (!autoStart && bridge.Connected)
                     {
                         ImGui.SameLine();
                         if (ImGui.SmallButton("Start")) StartQuest(e.RowId);
@@ -198,7 +316,7 @@ public sealed class MainWindow : Window
         else if (ImGui.Button("Clear queue")) confirmClear = true;
         ImGui.SameLine();
 
-        if (next != null && next.State == QueueState.Available && bridge.Connected)
+        if (!autoStart && next != null && (next.State is QueueState.Available or QueueState.Accepted) && bridge.Connected)
         {
             if (ImGui.Button("Start next queued quest")) StartQuest(next.RowId);
             ImGui.SameLine();
@@ -261,7 +379,7 @@ public sealed class MainWindow : Window
                         ImGui.SameLine();
                         if (ImGui.SmallButton("Map")) ShowOnMap(row.RowId);
                     }
-                    if (row.State == QueueState.Available && bridge.Connected)
+                    if (!autoStart && (row.State is QueueState.Available or QueueState.Accepted) && bridge.Connected)
                     {
                         ImGui.SameLine();
                         if (ImGui.SmallButton("Start")) StartQuest(row.RowId);
@@ -320,9 +438,13 @@ public sealed class MainWindow : Window
 
     private void StartQuest(uint rowId)
     {
-        // Starting is always a deliberate click through the existing optional IPC.
-        // Do not remove the quest, auto-start another quest or mark completion on IPC success.
-        if (bridge.Start((ushort)rowId))
+        if (autoStart) return;
+        if (!bridge.TryGetRunning(out var running) || running || !GameReady())
+        {
+            notice = "Wait until WigglyQuest is connected and idle, and the game is ready.";
+            return;
+        }
+        if (bridge.CanStart((ushort)rowId) && bridge.Start((ushort)rowId))
         {
             notice = "Start requested from WigglyQuest/Questionable.";
             nextScan = DateTime.MinValue;
