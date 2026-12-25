@@ -3,8 +3,8 @@
     "Author": "mjtaylor31666",
     "Name": "Quest Compass",
     "InternalName": "QuestCompass",
-    "AssemblyVersion": "0.2.0.0",
-    "Description": "Lists available quests, ranks important unlocks, and saves a per-character quest queue. Optional WigglyQuest integration when available.",
+    "AssemblyVersion": "0.3.0.0",
+    "Description": "Lists available quests, ranks important unlocks, and saves a per-character quest queue with optional automatic advancement through WigglyQuest.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/mjtaylor31666/QuestCompass",
     "DalamudApiLevel": 15,
@@ -13,12 +13,12 @@
     "CanUnloadAsync": false,
     "LoadPriority": 0,
     "Punchline": "Available quests, biggest unlocks first.",
-    "Changelog": "Added quest checkboxes, Queue All in highest-priority-first order, per-character saved queue, reorder controls, quest status and manual start-next.",
+    "Changelog": "Added toggleable Auto-start queue: runs the first unfinished checked quest, waits for completion, then advances in saved order. Pauses on failed starts or unfinished stops, and improves WigglyQuest IPC connection detection.",
     "AcceptsFeedback": true,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.2.0.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.2.0.0/latest.zip",
-    "LastUpdate": "1798213376"
+    "DownloadLinkInstall": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.3.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.3.0.0/latest.zip",
+    "LastUpdate": "1798214095"
   }
 ]
