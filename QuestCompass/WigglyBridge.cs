@@ -1,33 +1,59 @@
 using System;
 using System.Globalization;
+using System.Linq;
+using Dalamud.Plugin;
 using FFXIVClientStructs.FFXIV.Client.Game;
 
 namespace QuestCompass;
 
-/// <summary>Optional WigglyQuest/Questionable IPC; completed quests use the game quest log.</summary>
+/// <summary>WigglyQuest only; never select the separately installed Questionable plugin.</summary>
 public sealed class WigglyBridge
 {
-    private static readonly string[] Prefixes = ["Questionable", "WigglyQuest"];
+    private const string NativePrefix = "WigglyQuest";
+    // WigglyQuest's public source still exports IPC with this historical name.
+    // It is permitted only when the actual WigglyQuest plugin is loaded and
+    // the separately installed Questionable plugin is NOT loaded.
+    private const string LegacyPrefix = "Questionable";
     private string? prefix;
+
+    internal static bool IsWiggly(IExposedPlugin? plugin) => plugin is { IsLoaded: true } &&
+        (string.Equals(plugin.InternalName, "WigglyQuest", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(plugin.Name, "WigglyQuest", StringComparison.OrdinalIgnoreCase));
 
     public bool Connected => prefix != null;
     public string Status => Connected
-        ? $"WigglyQuest/Questionable connected ({prefix}.* IPC)"
-        : "WigglyQuest/Questionable not connected. Map and queue still work.";
+        ? "WigglyQuest connected."
+        : "WigglyQuest not connected. Map and queue still work.";
 
     public void Probe() => TryGetRunning(out _);
 
     public bool TryGetRunning(out bool running)
     {
-        if (prefix != null && TryRunning(prefix, out running)) return true;
         prefix = null;
-        foreach (var candidate in Prefixes)
-        {
-            if (!TryRunning(candidate, out running)) continue;
-            prefix = candidate;
-            return true;
-        }
         running = false;
+        try
+        {
+            var loaded = Plugin.Pi.InstalledPlugins.Where(p => p.IsLoaded).ToArray();
+            if (!loaded.Any(IsWiggly)) return false;
+
+            if (TryRunning(NativePrefix, out running))
+            {
+                prefix = NativePrefix;
+                return true;
+            }
+
+            // Do not call legacy gates if another loaded plugin may own them.
+            if (loaded.Any(p => !IsWiggly(p) &&
+                (string.Equals(p.InternalName, LegacyPrefix, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(p.Name, LegacyPrefix, StringComparison.OrdinalIgnoreCase))))
+                return false;
+            if (TryRunning(LegacyPrefix, out running))
+            {
+                prefix = LegacyPrefix;
+                return true;
+            }
+        }
+        catch (Exception e) { Plugin.Log.Debug(e, "WigglyQuest connection check failed"); }
         return false;
     }
 
@@ -45,7 +71,6 @@ public sealed class WigglyBridge
         }
     }
 
-    // Optional status IPC: absence does not prevent scheduling.
     public bool TryGetCurrentQuestId(out string? id)
     {
         id = null;

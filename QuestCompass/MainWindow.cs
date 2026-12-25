@@ -18,6 +18,7 @@ public sealed class MainWindow : Window
     private readonly WigglyBridge bridge;
     private readonly QueueConfiguration configuration;
     private readonly QuestRewardTooltip rewards = new();
+    private readonly WigglyPathIndex pathIndex = new();
     private List<Entry> entries = new();
     private QuestQueue? activeQueue;
     private ulong activeCharacter;
@@ -36,7 +37,7 @@ public sealed class MainWindow : Window
     private uint? lastAutoCandidate;
     private string autoStatus = "";
 
-    private enum QueueState { Available, Accepted, Completed, DisabledAetherCurrent, DisabledCraftingGathering, DisabledBoth, LevelLocked, WrongJob, NotAvailable, Unknown, Missing }
+    private enum QueueState { Available, Accepted, Completed, DisabledAetherCurrent, DisabledCraftingGathering, DisabledBoth, UnsupportedPath, UnverifiedPath, LevelLocked, WrongJob, NotAvailable, Unknown, Missing }
     private sealed record QueuedQuest(uint RowId, string Name, QueueState State, bool HasMap);
 
     public MainWindow(QuestScanner scanner, WigglyBridge bridge, QueueConfiguration configuration) : base("Quest Compass")
@@ -129,7 +130,14 @@ public sealed class MainWindow : Window
     private QuestKind DisabledKinds(uint rowId) => QuestFilter.DisabledKinds(scanner.GetQuestKinds(rowId),
         configuration.IncludeAetherCurrentQuests, configuration.IncludeCraftingGatheringQuests);
 
-    private bool IsQuestEnabled(uint rowId) => DisabledKinds(rowId) == QuestKind.None;
+    private bool IsQuestEnabled(uint rowId) => DisabledKinds(rowId) == QuestKind.None &&
+        QuestPathPolicy.PassesFilter(configuration.OnlyWigglySupportedQuests, pathIndex.Get(rowId));
+
+    private void RefreshPathSupport(bool force = false)
+    {
+        if (!configuration.OnlyWigglySupportedQuests) return;
+        pathIndex.Refresh(bridge.TryGetRunning(out _), DateTime.UtcNow, force);
+    }
 
     private bool CanDisplayQuest(uint rowId) => IsQuestEnabled(rowId) &&
         scanner.MeetsRequiredLevels(rowId, configuration.CurrentJobOnly);
@@ -179,6 +187,7 @@ public sealed class MainWindow : Window
                 lastAutoCandidate = null;
             }
             PruneCompleted();
+            RefreshPathSupport();
             if (!autoStart) return;
             var queue = activeQueue!;
             var next = AutoQueueAdvance.FirstUnfinished(queue.Items, IsCompleted, CanStartOnCurrentJob);
@@ -209,7 +218,7 @@ public sealed class MainWindow : Window
             autoStatus = decision switch
             {
                 AutoQueueDecision.Empty => queue.Count == 0 ? "No unfinished quests in queue." : "No queued quests match your current job, level and enabled filters.",
-                AutoQueueDecision.Disconnected => "Waiting for WigglyQuest/Questionable to connect.",
+                AutoQueueDecision.Disconnected => "Waiting for WigglyQuest to connect.",
                 AutoQueueDecision.Busy => "WigglyQuest is busy; next in queue: " + nextName,
                 AutoQueueDecision.WaitingForGame => "Waiting for combat, loading or cutscene to finish.",
                 AutoQueueDecision.Blocked => $"Waiting: {nextName} is unavailable or unsupported by WigglyQuest.",
@@ -218,7 +227,7 @@ public sealed class MainWindow : Window
                 _ => "Starting next queued quest...",
             };
 
-            // The documented WigglyQuest/Questionable IPC queues the requested
+            // The documented WigglyQuest IPC queues the requested
             // quest in single-quest mode. After completion/idle, hand off the
             // next saved ID instead of permitting the engine to choose another.
             if (running && bridge.TryGetCurrentQuestId(out var engineId) && engineId != null)
@@ -265,6 +274,7 @@ public sealed class MainWindow : Window
         {
             PruneCompleted();
             RefreshScan();
+            RefreshPathSupport(force: true);
         }
 
         ImGui.SameLine();
@@ -290,6 +300,17 @@ public sealed class MainWindow : Window
             lastAutoCandidate = null;
             SaveQueue();
         }
+        bool onlySupported = configuration.OnlyWigglySupportedQuests;
+        if (ImGui.Checkbox("Only fully scripted WigglyQuest quests", ref onlySupported))
+        {
+            configuration.OnlyWigglySupportedQuests = onlySupported;
+            RefreshPathSupport(force: true);
+            nextMaintenance = DateTime.MinValue;
+            lastAutoCandidate = null;
+            SaveQueue();
+        }
+        if (configuration.OnlyWigglySupportedQuests)
+            ImGui.TextWrapped(pathIndex.Status);
         bool currentOnly = configuration.CurrentJobOnly;
         if (ImGui.Checkbox("Current job only", ref currentOnly))
         {
@@ -498,7 +519,7 @@ public sealed class MainWindow : Window
         if (string.IsNullOrEmpty(name)) name = $"Quest #{rowId}";
         var state = QueueState.Unknown;
         if (Plugin.Unlocks.IsQuestCompleted(quest)) state = QueueState.Completed;
-        else if (!IsQuestEnabled(rowId))
+        else if (DisabledKinds(rowId) != QuestKind.None)
         {
             state = DisabledKinds(rowId) switch
             {
@@ -507,6 +528,8 @@ public sealed class MainWindow : Window
                 _ => QueueState.DisabledBoth,
             };
         }
+        else if (configuration.OnlyWigglySupportedQuests && pathIndex.Get(rowId) != PathSupport.Supported)
+            state = pathIndex.Get(rowId) == PathSupport.Unsupported ? QueueState.UnsupportedPath : QueueState.UnverifiedPath;
         else if (!scanner.MeetsRequiredLevels(rowId)) state = QueueState.LevelLocked;
         else if (!scanner.MeetsRequiredLevels(rowId, currentOnly: true)) state = QueueState.WrongJob;
         else
@@ -527,6 +550,8 @@ public sealed class MainWindow : Window
         QueueState.DisabledAetherCurrent => "Aether current disabled",
         QueueState.DisabledCraftingGathering => "DoH/DoL disabled",
         QueueState.DisabledBoth => "Disabled by both filters",
+        QueueState.UnsupportedPath => "Not fully scripted in WigglyQuest",
+        QueueState.UnverifiedPath => "WigglyQuest support unverified",
         QueueState.LevelLocked => "Level/job requirement not met",
         QueueState.WrongJob => "Switch to eligible job",
         QueueState.NotAvailable => "Not available now",
@@ -558,6 +583,7 @@ public sealed class MainWindow : Window
             nextScan = DateTime.MinValue;
             nextQueueRefresh = DateTime.MinValue;
         }
+        RefreshPathSupport();
         if (!CanStartOnCurrentJob(rowId)) return;
         if (!bridge.TryGetRunning(out var running) || running || !GameReady())
         {
@@ -566,12 +592,12 @@ public sealed class MainWindow : Window
         }
         if (bridge.CanStart((ushort)rowId) && bridge.Start((ushort)rowId))
         {
-            notice = "Start requested from WigglyQuest/Questionable.";
+            notice = "Start requested from WigglyQuest.";
             nextScan = DateTime.MinValue;
         }
         else
         {
-            notice = "The quest could not be started through WigglyQuest/Questionable. You can still use Map.";
+            notice = "The quest could not be started through WigglyQuest. You can still use Map.";
             Plugin.Log.Warning("WigglyQuest could not start quest {Id}", rowId);
         }
     }

@@ -10,6 +10,7 @@ public sealed class QueueConfiguration : IPluginConfiguration
     public int Version { get; set; } = 1;
     public bool IncludeAetherCurrentQuests { get; set; } = true;
     public bool IncludeCraftingGatheringQuests { get; set; } = true;
+    public bool OnlyWigglySupportedQuests { get; set; } = false;
     public bool CurrentJobOnly { get; set; } = false;
     public Dictionary<ulong, List<uint>> Queues { get; set; } = new();
 

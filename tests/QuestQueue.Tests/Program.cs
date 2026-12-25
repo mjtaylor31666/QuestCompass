@@ -213,3 +213,29 @@ Check(AutoQueueAdvance.FirstUnfinished(levelQueue.Items, _ => false,
     "Queue restores eligible quest when changing jobs");
 Order(levelQueue, 1001, 1002);
 Console.WriteLine("Live quest level and job eligibility checks passed.");
+
+QuestPathSequence Seq(int number, params string[] actions) =>
+    new(number, actions.Select(a => new QuestPathStep(a)).ToArray());
+var accept = Seq(0, "WalkTo", "AcceptQuest");
+var finish = Seq(255, "CompleteQuest");
+Check(QuestPathPolicy.Classify(false, new[] {accept, Seq(1, "Interact"), finish}, false) == PathSupport.Supported,
+    "A complete automated quest path is supported");
+Check(QuestPathPolicy.Classify(false, new[] {accept}, true) == PathSupport.Supported, "Instant quest accepts once");
+Check(QuestPathPolicy.Classify(false, new[] {accept}, false) == PathSupport.Unsupported, "Missing turn-in");
+Check(QuestPathPolicy.Classify(false, new[] {accept, Seq(2, "Interact"), finish}, false) == PathSupport.Unsupported, "Missing sequence");
+Check(QuestPathPolicy.Classify(true, new[] {accept, finish}, false) == PathSupport.Unsupported, "Disabled path");
+foreach (var manual in new[] {"Instruction", "WaitForManualProgress", "Duty", "SinglePlayerDuty"})
+    Check(QuestPathPolicy.Classify(false, new[] {accept, Seq(1, manual), finish}, false) == PathSupport.Unsupported,
+        $"Exclude unverified/manual step {manual}");
+Check(QuestPathPolicy.Classify(false, new[] {accept, new QuestPathSequence(1, new[] {new QuestPathStep("WalkTo", true)}), finish}, false)
+    == PathSupport.Unsupported, "Disabled step");
+Check(QuestPathPolicy.Classify(false, new[] {accept, Seq(1, "FutureInteraction"), finish}, false) == PathSupport.Unknown,
+    "Unknown interaction is not presumed fully scripted");
+var scriptQueue = new QuestQueue(new List<uint> { 1, 2, 3 });
+var scriptStatus = new Dictionary<uint, PathSupport> { [1] = PathSupport.Unsupported, [2] = PathSupport.Unknown, [3] = PathSupport.Supported };
+Check(AutoQueueAdvance.FirstUnfinished(scriptQueue.Items, _ => false,
+    id => QuestPathPolicy.PassesFilter(true, scriptStatus[id])) == 3, "Strict filter skips missing/unsupported paths");
+Check(AutoQueueAdvance.FirstUnfinished(scriptQueue.Items, _ => false,
+    id => QuestPathPolicy.PassesFilter(false, scriptStatus[id])) == 1, "Filter off restores saved order");
+Order(scriptQueue, 1, 2, 3);
+Console.WriteLine("WigglyQuest strict support and queue preservation checks passed.");
