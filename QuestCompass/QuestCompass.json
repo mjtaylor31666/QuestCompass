@@ -1,6 +1,7 @@
 {
-  "Author": "You",
+  "Author": "mjtaylor31666",
   "Name": "Quest Compass",
   "Punchline": "Available quests, biggest unlocks first.",
-  "Description": "Lists quests you can pick up now and ranks them by what they unlock. Uses WigglyQuest when loaded."
+  "Description": "Lists quests you can pick up now and ranks them by what they unlock. Uses WigglyQuest when loaded.",
+  "RepoUrl": "https://github.com/mjtaylor31666/QuestCompass"
 }

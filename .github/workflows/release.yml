@@ -1,0 +1,92 @@
+name: Build and publish QuestCompass
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+      - 'QuestCompass/**'
+      - 'scripts/prepare_release.py'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: questcompass-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Download Dalamud build references
+        shell: pwsh
+        run: |
+          $dalamudPath = Join-Path $env:APPDATA 'XIVLauncher\addon\Hooks\dev'
+          New-Item -ItemType Directory -Force $dalamudPath | Out-Null
+          $archive = Join-Path $env:RUNNER_TEMP 'dalamud.zip'
+          Invoke-WebRequest -Uri 'https://goatcorp.github.io/dalamud-distrib/latest.zip' -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $dalamudPath -Force
+          if (-not (Test-Path (Join-Path $dalamudPath 'Dalamud.dll'))) {
+            throw 'The Dalamud archive does not contain Dalamud.dll in the expected location.'
+          }
+          "DALAMUD_HOME=$dalamudPath" >> $env:GITHUB_ENV
+
+      - name: Compile and package plugin
+        shell: pwsh
+        run: dotnet build QuestCompass/QuestCompass.csproj -c Release
+
+      - name: Validate package and prepare repository entry
+        shell: pwsh
+        run: |
+          python scripts/prepare_release.py --repository "$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { throw 'Plugin package validation failed.' }
+          $entries = Get-Content .release/pluginmaster.json -Raw | ConvertFrom-Json -NoEnumerate
+          "RELEASE_TAG=v$($entries[0].AssemblyVersion)" >> $env:GITHUB_ENV
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Create a release only after a successful, validated build.
+          $existing = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:RELEASE_TAG" --jq '.object.sha' 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existing -ne $env:GITHUB_SHA) {
+            throw "Version $env:RELEASE_TAG already exists. Increase Version in QuestCompass.csproj before publishing changes."
+          }
+          gh release view "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "$env:RELEASE_TAG" .release/latest.zip --clobber --repo "$env:GITHUB_REPOSITORY"
+          } else {
+            gh release create "$env:RELEASE_TAG" .release/latest.zip --target "$env:GITHUB_SHA" --title "Quest Compass $env:RELEASE_TAG" --notes "Quest Compass custom Dalamud plugin package." --repo "$env:GITHUB_REPOSITORY"
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release publication failed.' }
+
+      - name: Update Dalamud repository feed
+        shell: pwsh
+        run: |
+          Copy-Item .release/pluginmaster.json pluginmaster.json -Force
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pluginmaster.json
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          git commit -m "Publish Quest Compass $env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to commit repository manifest.' }
+          git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to push repository manifest: check branch protection and Actions permissions.' }
