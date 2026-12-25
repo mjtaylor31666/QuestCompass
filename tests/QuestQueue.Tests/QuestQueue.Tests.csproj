@@ -13,5 +13,6 @@
     <Compile Include="../../QuestCompass/QuestPathPolicy.cs" Link="QuestPathPolicy.cs" />
     <Compile Include="../../QuestCompass/QuestSkipList.cs" Link="QuestSkipList.cs" />
     <Compile Include="../../QuestCompass/SmartQueuePolicy.cs" Link="SmartQueuePolicy.cs" />
+    <Compile Include="../../QuestCompass/QuestSearch.cs" Link="QuestSearch.cs" />
   </ItemGroup>
 </Project>

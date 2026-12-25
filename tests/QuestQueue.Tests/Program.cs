@@ -301,3 +301,21 @@ Check(smartAdvance.Evaluate(now, NextSmart(), true, true, true, true, false, fal
 Check(smartAdvance.Evaluate(now, NextSmart(), true, false, true, true, false, false) == AutoQueueDecision.Start,
     "Once idle, immediately advance to the next saved eligible quest");
 Console.WriteLine("Smart Queue live compatibility, skips, retry, and safe handoff checks passed.");
+
+
+Check(QuestSearch.Matches("", "First quest"), "Empty search shows all quests");
+Check(QuestSearch.Matches("  ", "First quest"), "Whitespace search shows all quests");
+Check(QuestSearch.Matches("  fIrSt ", "First quest"), "Search ignores case and surrounding spaces");
+Check(QuestSearch.Matches("aether", "First quest", "Aether current"), "Available search finds unlock reasons");
+Check(QuestSearch.Matches("btn", "First quest", "Class unlock", "BTN"), "Available search finds jobs");
+Check(QuestSearch.Matches("accepted", "First quest", "Accepted"), "Queue search finds status");
+Check(!QuestSearch.Matches("missing", "First quest", "Accepted"), "Non-matching search hides quest");
+var searchQueue = new QuestQueue(new List<uint> { 101, 102, 103 });
+var searchNames = new Dictionary<uint, string> { [101] = "First quest", [102] = "Second quest", [103] = "Third quest" };
+var searched = searchQueue.Items.Select((id, index) => (Id: id, Position: index + 1))
+    .Where(item => QuestSearch.Matches("second", searchNames[item.Id])).ToArray();
+Check(searched.Length == 1 && searched[0].Position == 2, "Search preserves original displayed position");
+Order(searchQueue, 101, 102, 103);
+Check(AutoQueueAdvance.FirstUnfinished(searchQueue.Items, _ => false) == 101,
+    "Search does not change the next scheduled quest");
+Console.WriteLine("Quest search and unchanged queue-order checks passed.");

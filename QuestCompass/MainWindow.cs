@@ -26,7 +26,8 @@ public sealed class MainWindow : Window
     private DateTime ownedRequestAt;
     private ulong activeCharacter;
     private DateTime nextScan = DateTime.MinValue;
-    private string search = "";
+    private string availableSearch = "";
+    private string queueSearch = "";
     private bool unlocksOnly;
     private enum QuestView { Available, Queue, Skipped }
     private QuestView view;
@@ -448,17 +449,32 @@ public sealed class MainWindow : Window
         }
     }
 
+    private static void DrawSearchBar(string id, string hint, ref string query)
+    {
+        ImGui.PushID(id);
+        try
+        {
+            ImGui.SetNextItemWidth(320);
+            ImGui.InputTextWithHint("##query", hint, ref query, 128);
+            ImGui.SameLine();
+            ImGui.BeginDisabled(string.IsNullOrEmpty(query));
+            if (ImGui.Button("Clear search")) query = "";
+            ImGui.EndDisabled();
+        }
+        finally { ImGui.PopID(); }
+    }
+
     private void DrawAvailable(QuestQueue queue)
     {
+        DrawSearchBar("available-search", "Search available quests...", ref availableSearch);
         ImGui.Checkbox("Only unlocks", ref unlocksOnly);
+        var filtered = entries.Where(e => CanDisplayQuest(e.RowId) &&
+            (!unlocksOnly || e.Score > 0)).ToList();
+        var shown = filtered.Where(e => QuestSearch.Matches(availableSearch, e.Name, e.Why, e.Job)).ToList();
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(220);
-        ImGui.InputTextWithHint("##search", "Search name or reason", ref search, 64);
-        var shown = entries.Where(e =>
-            CanDisplayQuest(e.RowId) &&
-            (!unlocksOnly || e.Score > 0) &&
-            (e.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-             e.Why.Contains(search, StringComparison.OrdinalIgnoreCase))).ToList();
+        ImGui.TextDisabled($"Showing {shown.Count} of {filtered.Count} quests");
+        if (shown.Count == 0 && !string.IsNullOrWhiteSpace(availableSearch))
+            ImGui.TextUnformatted("No available quests match your search.");
 
         ImGui.BeginDisabled(shown.Count == 0);
         if (ImGui.Button($"Queue all shown ({shown.Count})") &&
@@ -516,6 +532,7 @@ public sealed class MainWindow : Window
 
     private void DrawQueue(QuestQueue queue)
     {
+        DrawSearchBar("queue-search", "Search queued quests...", ref queueSearch);
         if (queue.Count == 0)
         {
             ImGui.TextUnformatted("Your queue is empty.");
@@ -537,7 +554,18 @@ public sealed class MainWindow : Window
                 .Where(row => row.State != QueueState.Completed).ToArray();
         }
         var rows = queueRows;
+        // Keep original positions and choose the next quest from the full queue.
+        // Search is only a view filter, not a scheduler or queue-order filter.
+        var visibleRows = rows.Select((row, index) => (Row: row, Index: index))
+            .Where(item => QuestSearch.Matches(queueSearch, item.Row.Name, StatusText(item.Row.State)))
+            .ToArray();
         var next = rows.FirstOrDefault(row => CanStartOnCurrentJob(row.RowId));
+        ImGui.TextDisabled($"Showing {visibleRows.Length} of {rows.Length} queued quests");
+        if (!string.IsNullOrWhiteSpace(queueSearch))
+        {
+            ImGui.TextDisabled("Search does not change queue order or auto-start.");
+            if (visibleRows.Length == 0) ImGui.TextUnformatted("No queued quests match your search.");
+        }
 
         if (confirmClear)
         {
@@ -578,9 +606,10 @@ public sealed class MainWindow : Window
             ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, 230);
             ImGui.TableHeadersRow();
 
-            for (int i = 0; i < rows.Length; i++)
+            foreach (var item in visibleRows)
             {
-                var row = rows[i];
+                int i = item.Index;
+                var row = item.Row;
                 ImGui.PushID(unchecked((int)row.RowId));
                 try
                 {
