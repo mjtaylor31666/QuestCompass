@@ -8,6 +8,7 @@ on:
       - '.github/workflows/release.yml'
       - 'QuestCompass/**'
       - 'scripts/prepare_release.py'
+      - 'tests/**'
 
 permissions:
   contents: write
@@ -28,6 +29,10 @@ jobs:
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
+
+      - name: Test quest queue
+        shell: pwsh
+        run: dotnet run --project tests/QuestQueue.Tests/QuestQueue.Tests.csproj -c Release
 
       - name: Install Python
         uses: actions/setup-python@v6

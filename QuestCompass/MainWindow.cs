@@ -5,6 +5,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Text.SeStringHandling.Payloads;
 using Dalamud.Interface.Windowing;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using Lumina.Excel.Sheets;
 
 namespace QuestCompass;
@@ -13,16 +14,29 @@ public sealed class MainWindow : Window
 {
     private readonly QuestScanner scanner;
     private readonly WigglyBridge bridge;
+    private readonly QueueConfiguration configuration;
     private List<Entry> entries = new();
+    private QuestQueue? activeQueue;
+    private ulong activeCharacter;
     private DateTime nextScan = DateTime.MinValue;
     private string search = "";
     private bool unlocksOnly;
+    private bool queueView;
+    private bool scanSucceeded;
+    private string notice = "";
+    private DateTime nextQueueRefresh = DateTime.MinValue;
+    private QueuedQuest[] queueRows = Array.Empty<QueuedQuest>();
+    private bool confirmClear;
 
-    public MainWindow(QuestScanner scanner, WigglyBridge bridge) : base("Quest Compass")
+    private enum QueueState { Available, Accepted, Completed, NotAvailable, Unknown, Missing }
+    private sealed record QueuedQuest(uint RowId, string Name, QueueState State, bool HasMap);
+
+    public MainWindow(QuestScanner scanner, WigglyBridge bridge, QueueConfiguration configuration) : base("Quest Compass")
     {
         this.scanner = scanner;
         this.bridge = bridge;
-        Size = new Vector2(760, 500);
+        this.configuration = configuration;
+        Size = new Vector2(880, 520);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
 
@@ -30,72 +44,307 @@ public sealed class MainWindow : Window
 
     public override void Draw()
     {
-        if (!Plugin.Client.IsLoggedIn)
+        if (!Plugin.Client.IsLoggedIn || !Plugin.Player.IsLoaded || Plugin.Player.ContentId == 0)
         {
+            activeCharacter = 0;
+            activeQueue = null;
+            queueRows = Array.Empty<QueuedQuest>();
+            nextQueueRefresh = DateTime.MinValue;
+            confirmClear = false;
+            scanSucceeded = false;
             entries.Clear();
             ImGui.TextUnformatted("Log in to see your quests.");
             return;
         }
 
+        ulong contentId = Plugin.Player.ContentId;
+        if (activeCharacter != contentId || activeQueue == null)
+        {
+            activeCharacter = contentId;
+            activeQueue = configuration.ForCharacter(contentId);
+            queueRows = Array.Empty<QueuedQuest>();
+            nextQueueRefresh = DateTime.MinValue;
+            confirmClear = false;
+            nextScan = DateTime.MinValue;
+            scanSucceeded = false;
+            entries.Clear();
+            notice = "";
+        }
+        var queue = activeQueue!;
+
         if (ImGui.Button("Refresh") || DateTime.UtcNow >= nextScan)
         {
             nextScan = DateTime.UtcNow.AddSeconds(60);
-            try { entries = scanner.Scan(); }
-            catch (Exception e) { Plugin.Log.Error(e, "Quest scan failed"); }
+            nextQueueRefresh = DateTime.MinValue;
+            try
+            {
+                entries = scanner.Scan();
+                scanSucceeded = true;
+            }
+            catch (Exception e)
+            {
+                scanSucceeded = false;
+                entries.Clear();
+                Plugin.Log.Error(e, "Quest scan failed");
+            }
         }
 
         ImGui.SameLine();
+        if (ImGui.RadioButton("Available quests", !queueView)) queueView = false;
+        ImGui.SameLine();
+        if (ImGui.RadioButton($"Queue ({queue.Count})", queueView)) queueView = true;
+        ImGui.TextDisabled(bridge.Status);
+        if (!scanSucceeded) ImGui.TextUnformatted("Quest scan failed. Refresh to retry. Your saved queue is unchanged.");
+        if (!string.IsNullOrEmpty(notice)) ImGui.TextUnformatted(notice);
+
+        if (queueView) DrawQueue(queue);
+        else DrawAvailable(queue);
+    }
+
+    private void DrawAvailable(QuestQueue queue)
+    {
         ImGui.Checkbox("Only unlocks", ref unlocksOnly);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(220);
         ImGui.InputTextWithHint("##search", "Search name or reason", ref search, 64);
-        ImGui.TextDisabled(bridge.Status);
-
         var shown = entries.Where(e =>
             (!unlocksOnly || e.Score > 0) &&
             (e.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
              e.Why.Contains(search, StringComparison.OrdinalIgnoreCase))).ToList();
 
+        ImGui.BeginDisabled(shown.Count == 0);
+        if (ImGui.Button($"Queue all shown ({shown.Count})") &&
+            queue.QueueAll(shown.Select(e => e.RowId)))
+            SaveQueue();
+        ImGui.EndDisabled();
+        ImGui.TextDisabled("Queue all adds the shown quests in priority order; other queued quests stay at the end.");
+        ImGui.TextDisabled("Check or uncheck an individual quest to change your queue.");
+
         var flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV |
                     ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable;
-        if (!ImGui.BeginTable("quests", 4, flags)) return;
-
-        ImGui.TableSetupScrollFreeze(0, 1);
-        ImGui.TableSetupColumn("Quest", ImGuiTableColumnFlags.WidthStretch, 2);
-        ImGui.TableSetupColumn("Lv / Job", ImGuiTableColumnFlags.WidthFixed, 80);
-        ImGui.TableSetupColumn("Why", ImGuiTableColumnFlags.WidthStretch, 2);
-        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, 100);
-        ImGui.TableHeadersRow();
-
-        foreach (var e in shown)
+        if (!ImGui.BeginTable("quests", 5, flags)) return;
+        try
         {
-            ImGui.PushID(e.Id);
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(e.Name);
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted($"{e.Level} {e.Job}");
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(e.Why);
-            ImGui.TableNextColumn();
-            if (ImGui.SmallButton("Map")) ShowOnMap(e.RowId);
-            if (bridge.Connected)
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableSetupColumn("Queue", ImGuiTableColumnFlags.WidthFixed, 55);
+            ImGui.TableSetupColumn("Quest", ImGuiTableColumnFlags.WidthStretch, 2);
+            ImGui.TableSetupColumn("Lv / Job", ImGuiTableColumnFlags.WidthFixed, 80);
+            ImGui.TableSetupColumn("Why", ImGuiTableColumnFlags.WidthStretch, 2);
+            ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, 100);
+            ImGui.TableHeadersRow();
+
+            foreach (var e in shown)
             {
-                ImGui.SameLine();
-                if (ImGui.SmallButton("Start") && !bridge.Start(e.Id))
-                    Plugin.Log.Warning("WigglyQuest could not start quest {Id}", e.Id);
+                ImGui.PushID(unchecked((int)e.RowId));
+                try
+                {
+                    ImGui.TableNextRow();
+                    ImGui.TableNextColumn();
+                    bool selected = queue.Contains(e.RowId);
+                    if (ImGui.Checkbox("##queued", ref selected) && queue.SetQueued(e.RowId, selected)) SaveQueue();
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(e.Name);
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted($"{e.Level} {e.Job}");
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(e.Why);
+                    ImGui.TableNextColumn();
+                    if (ImGui.SmallButton("Map")) ShowOnMap(e.RowId);
+                    if (bridge.Connected)
+                    {
+                        ImGui.SameLine();
+                        if (ImGui.SmallButton("Start")) StartQuest(e.RowId);
+                    }
+                }
+                finally { ImGui.PopID(); }
             }
-            ImGui.PopID();
+        }
+        finally { ImGui.EndTable(); }
+    }
+
+    private void DrawQueue(QuestQueue queue)
+    {
+        if (queue.Count == 0)
+        {
+            ImGui.TextUnformatted("Your queue is empty.");
+            ImGui.TextDisabled("Select Available quests and check the quests you want to do.");
+            return;
         }
 
-        ImGui.EndTable();
+        // Use the saved IDs, not the filtered available list. Accepted or temporarily
+        // unavailable quests must stay queued, and must remain removable.
+        if (DateTime.UtcNow >= nextQueueRefresh)
+        {
+            // A bulk queue can contain hundreds of entries. Avoid querying game
+            // state for every quest on every drawn frame.
+            nextQueueRefresh = DateTime.UtcNow.AddSeconds(2);
+            var available = entries.Select(e => e.RowId).ToHashSet();
+            queueRows = queue.Items.Select(id => Describe(id, available.Contains(id))).ToArray();
+        }
+        var rows = queueRows;
+        var next = rows.FirstOrDefault(row => row.State != QueueState.Completed);
+
+        if (confirmClear)
+        {
+            ImGui.TextUnformatted($"Remove all {queue.Count} queued quests?");
+            if (ImGui.Button("Confirm clear"))
+            {
+                if (queue.RemoveWhere(_ => true)) SaveQueue();
+                return;
+            }
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel")) confirmClear = false;
+        }
+        else if (ImGui.Button("Clear queue")) confirmClear = true;
+        ImGui.SameLine();
+
+        if (next != null && next.State == QueueState.Available && bridge.Connected)
+        {
+            if (ImGui.Button("Start next queued quest")) StartQuest(next.RowId);
+            ImGui.SameLine();
+        }
+        if (rows.Any(row => row.State == QueueState.Completed))
+        {
+            if (ImGui.Button("Remove completed"))
+            {
+                var completed = rows.Where(row => row.State == QueueState.Completed).Select(row => row.RowId).ToHashSet();
+                if (queue.RemoveWhere(id => completed.Contains(id))) SaveQueue();
+                return;
+            }
+        }
+        ImGui.Spacing();
+        ImGui.TextDisabled("Quest order is saved for this character. Use Up/Down to change it; uncheck to remove.");
+        if (next != null)
+            ImGui.TextUnformatted($"Next: {next.Name} ({StatusText(next.State)})");
+        else
+            ImGui.TextUnformatted("All queued quests are completed.");
+
+        var flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV |
+                    ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable;
+        if (!ImGui.BeginTable("questqueue", 5, flags)) return;
+        try
+        {
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableSetupColumn("Queue", ImGuiTableColumnFlags.WidthFixed, 55);
+            ImGui.TableSetupColumn("Order", ImGuiTableColumnFlags.WidthFixed, 42);
+            ImGui.TableSetupColumn("Quest", ImGuiTableColumnFlags.WidthStretch, 2);
+            ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthStretch, 1);
+            ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, 180);
+            ImGui.TableHeadersRow();
+
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var row = rows[i];
+                ImGui.PushID(unchecked((int)row.RowId));
+                try
+                {
+                    ImGui.TableNextRow();
+                    ImGui.TableNextColumn();
+                    bool selected = true;
+                    if (ImGui.Checkbox("##queued", ref selected) && !selected && queue.SetQueued(row.RowId, false)) SaveQueue();
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted((i + 1).ToString());
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(row.Name);
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(StatusText(row.State));
+                    ImGui.TableNextColumn();
+                    ImGui.BeginDisabled(i == 0);
+                    if (ImGui.SmallButton("Up") && queue.Move(row.RowId, -1)) SaveQueue();
+                    ImGui.EndDisabled();
+                    ImGui.SameLine();
+                    ImGui.BeginDisabled(i == rows.Length - 1);
+                    if (ImGui.SmallButton("Down") && queue.Move(row.RowId, 1)) SaveQueue();
+                    ImGui.EndDisabled();
+                    if (row.HasMap)
+                    {
+                        ImGui.SameLine();
+                        if (ImGui.SmallButton("Map")) ShowOnMap(row.RowId);
+                    }
+                    if (row.State == QueueState.Available && bridge.Connected)
+                    {
+                        ImGui.SameLine();
+                        if (ImGui.SmallButton("Start")) StartQuest(row.RowId);
+                    }
+                }
+                finally { ImGui.PopID(); }
+            }
+        }
+        finally { ImGui.EndTable(); }
+    }
+
+    private unsafe QueuedQuest Describe(uint rowId, bool available)
+    {
+        if (!Plugin.Data.GetExcelSheet<Quest>().TryGetRow(rowId, out var quest))
+            return new QueuedQuest(rowId, $"Quest #{rowId}", QueueState.Missing, false);
+
+        string name = quest.Name.ExtractText();
+        if (string.IsNullOrEmpty(name)) name = $"Quest #{rowId}";
+        var state = QueueState.Unknown;
+        if (Plugin.Unlocks.IsQuestCompleted(quest)) state = QueueState.Completed;
+        else
+        {
+            var manager = QuestManager.Instance();
+            if (manager != null && manager->IsQuestAccepted((ushort)rowId)) state = QueueState.Accepted;
+            else if (available) state = QueueState.Available;
+            else if (scanSucceeded) state = QueueState.NotAvailable;
+        }
+        return new QueuedQuest(rowId, name, state, quest.IssuerLocation.RowId != 0);
+    }
+
+    private static string StatusText(QueueState state) => state switch
+    {
+        QueueState.Available => "Available",
+        QueueState.Accepted => "Accepted",
+        QueueState.Completed => "Completed",
+        QueueState.NotAvailable => "Not available now",
+        QueueState.Missing => "Quest not found",
+        _ => "Unknown",
+    };
+
+    private void SaveQueue()
+    {
+        nextQueueRefresh = DateTime.MinValue;
+        confirmClear = false;
+        try
+        {
+            Plugin.Pi.SavePluginConfig(configuration);
+            notice = "";
+        }
+        catch (Exception e)
+        {
+            notice = "Could not save your queue to disk. It is still available for this session.";
+            Plugin.Log.Error(e, "Quest queue save failed");
+        }
+    }
+
+    private void StartQuest(uint rowId)
+    {
+        // Starting is always a deliberate click through the existing optional IPC.
+        // Do not remove the quest, auto-start another quest or mark completion on IPC success.
+        if (bridge.Start((ushort)rowId))
+        {
+            notice = "Start requested from WigglyQuest/Questionable.";
+            nextScan = DateTime.MinValue;
+        }
+        else
+        {
+            notice = "The quest could not be started through WigglyQuest/Questionable. You can still use Map.";
+            Plugin.Log.Warning("WigglyQuest could not start quest {Id}", rowId);
+        }
     }
 
     private static void ShowOnMap(uint rowId)
     {
-        var level = Plugin.Data.GetExcelSheet<Quest>().GetRow(rowId).IssuerLocation.Value;
-        if (level.Territory.RowId == 0) return;
-        Plugin.GameGui.OpenMapWithMapLink(new MapLinkPayload(
-            level.Territory.RowId, level.Map.RowId, (int)(level.X * 1000), (int)(level.Z * 1000)));
+        try
+        {
+            if (!Plugin.Data.GetExcelSheet<Quest>().TryGetRow(rowId, out var quest) ||
+                quest.IssuerLocation.RowId == 0) return;
+            var level = quest.IssuerLocation.Value;
+            if (level.Territory.RowId == 0 || level.Map.RowId == 0) return;
+            Plugin.GameGui.OpenMapWithMapLink(new MapLinkPayload(
+                level.Territory.RowId, level.Map.RowId, (int)(level.X * 1000), (int)(level.Z * 1000)));
+        }
+        catch (Exception e) { Plugin.Log.Error(e, "Could not open map for quest {Id}", rowId); }
     }
 }

@@ -1,3 +1,4 @@
+using System;
 using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.IoC;
@@ -12,6 +13,8 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static ICommandManager Commands { get; private set; } = null!;
     [PluginService] internal static IDataManager Data { get; private set; } = null!;
     [PluginService] internal static IClientState Client { get; private set; } = null!;
+    [PluginService] internal static IPlayerState Player { get; private set; } = null!;
+    [PluginService] internal static IUnlockState Unlocks { get; private set; } = null!;
     [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
@@ -21,7 +24,14 @@ public sealed class Plugin : IDalamudPlugin
     public Plugin()
     {
         var bridge = new WigglyBridge();
-        main = new MainWindow(new QuestScanner(bridge), bridge);
+        QueueConfiguration configuration;
+        try { configuration = Pi.GetPluginConfig() as QueueConfiguration ?? new(); }
+        catch (Exception e)
+        {
+            Log.Error(e, "Quest queue configuration could not be loaded");
+            configuration = new();
+        }
+        main = new MainWindow(new QuestScanner(bridge), bridge, configuration);
         windows.AddWindow(main);
         Commands.AddHandler("/qcompass", new CommandInfo((_, _) => main.Toggle())
         {
