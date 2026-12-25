@@ -3,7 +3,7 @@
     "Author": "mjtaylor31666",
     "Name": "Quest Compass",
     "InternalName": "QuestCompass",
-    "AssemblyVersion": "0.6.0.0",
+    "AssemblyVersion": "0.7.0.0",
     "Description": "Lists available quests, ranks unlocks, shows reward tooltips, and keeps a per-character queue with optional automatic advancement through WigglyQuest.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/mjtaylor31666/QuestCompass",
@@ -13,12 +13,12 @@
     "CanUnloadAsync": false,
     "LoadPriority": 0,
     "Punchline": "Available quests, biggest unlocks first.",
-    "Changelog": "Added a saved Include DoH/DoL quests toggle for crafting/gathering-specific quests, class unlocks, and class-supply/custom-delivery quests. Disabled types are hidden from Available and skipped in manual/automatic queue advancement without deleting saved entries. The aether current filter works independently.",
+    "Changelog": "Live job level/unlock tracking automatically hides above-level quests and reveals them after leveling or unlocking a job. Added Current job only filter and prevents starting quests whose declared job/level requirements do not match the equipped job, preserving queued entries.",
     "AcceptsFeedback": true,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.6.0.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.6.0.0/latest.zip",
-    "LastUpdate": "1798216220"
+    "DownloadLinkInstall": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.7.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/mjtaylor31666/QuestCompass/releases/download/v0.7.0.0/latest.zip",
+    "LastUpdate": "1798216711"
   }
 ]
