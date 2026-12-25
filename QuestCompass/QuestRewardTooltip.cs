@@ -27,7 +27,7 @@ internal sealed class QuestRewardTooltip
             cache[rowId] = description;
         }
 
-        if (!ImGui.BeginTooltip()) return;
+        ImGui.BeginTooltip();
         try
         {
             ImGui.PushTextWrapPos(ImGui.GetFontSize() * 36);
@@ -79,7 +79,7 @@ internal sealed class QuestRewardTooltip
         }
 
         AddItem(rewards, q.CurrencyReward.RowId, q.CurrencyRewardCount);
-        for (int i = 0; i < q.Reward.Length; i++)
+        for (int i = 0; i < q.Reward.Count; i++)
         {
             uint id = q.Reward[i].RowId;
             if (id == 0) continue;
@@ -93,13 +93,18 @@ internal sealed class QuestRewardTooltip
                     AddItem(rewards, id, q.ItemCountReward[i]);
                     break;
                 case 6:
-                    if (data.GetExcelSheet<QuestClassJobReward>().TryGetRow(id, out var job))
+                    if (data.GetSubrowExcelSheet<QuestClassJobReward>().TryGetRow(id, out var jobs))
                     {
-                        var jobRewards = new List<string>();
-                        for (int j = 0; j < job.RewardItem.Length; j++)
-                            AddItem(jobRewards, job.RewardItem[j].RowId, job.RewardAmount[j]);
-                        if (jobRewards.Count > 0)
-                            rewards.Add("Job-dependent rewards: " + string.Join(", ", jobRewards));
+                        foreach (var job in jobs)
+                        {
+                            var jobRewards = new List<string>();
+                            for (int j = 0; j < job.RewardItem.Count; j++)
+                                AddItem(jobRewards, job.RewardItem[j].RowId, job.RewardAmount[j]);
+                            if (jobRewards.Count == 0) continue;
+                            string category = job.ClassJobCategory.RowId != 0
+                                ? job.ClassJobCategory.Value.Name.ExtractText() : "Job-dependent";
+                            rewards.Add(category + " rewards: " + string.Join(", ", jobRewards));
+                        }
                     }
                     break;
                 case 7:
@@ -114,7 +119,7 @@ internal sealed class QuestRewardTooltip
                     break;
             }
         }
-        for (int i = 0; i < q.OptionalItemReward.Length; i++)
+        for (int i = 0; i < q.OptionalItemReward.Count; i++)
             AddItem(choices, q.OptionalItemReward[i].RowId, q.OptionalItemCountReward[i],
                 q.OptionalItemIsHQReward[i] ? " (HQ)" : "");
 
